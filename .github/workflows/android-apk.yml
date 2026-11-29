@@ -44,6 +44,8 @@ jobs:
           BM_KEY_PASSWORD: ${{ secrets.BM_UPLOAD_KEY_PASSWORD }}
         run: |
           if [ -z "$KEYSTORE_B64" ]; then echo "No upload key secret – skipping AAB"; exit 0; fi
+          # the Play build must not offer APK downloads from GitHub: mark it so the app updates via Google Play only
+          sed -i 's/};$/,play:true};/' android/app/src/main/assets/www/build.js && cat android/app/src/main/assets/www/build.js
           export BM_KEYSTORE_FILE="$RUNNER_TEMP/upload.jks"
           echo "$KEYSTORE_B64" | base64 -d > "$BM_KEYSTORE_FILE"
           (cd android && gradle bundleRelease --no-daemon -PbuildNumber=${{ github.run_number }})

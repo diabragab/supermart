@@ -1971,6 +1971,8 @@ const newOrderId=()=>"BM-"+Date.now().toString(36).slice(-5).toUpperCase()+Math.
 /* ---------- in-app update check (new APK on GitHub releases of the same channel) ---------- */
 const BLD=window.BM_BUILD||{n:0,ch:""};
 async function checkUpdate(manual){
+  /* Google Play builds update only through Google Play (Play policy: no self-updating) */
+  if(BLD.play){if(manual)location.href="https://play.google.com/store/apps/details?id=com.bm.supermarket";return}
   if(!BLD.n||!BLD.ch){if(manual)toast("النسخة دي مش من البناء الرسمي");return}
   if(!manual&&Date.now()-(S.updAt||0)<6*36e5)return;
   try{
