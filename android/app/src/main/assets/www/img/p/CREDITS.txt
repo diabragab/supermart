@@ -1,20 +1,15 @@
 صور المنتجات من Open Food Facts (CC BY-SA 3.0) ومن Wikimedia Commons (كل صورة برخصتها). الصور اتصغّرت واتقصّت.
 Product photos: Open Food Facts (CC BY-SA 3.0) and Wikimedia Commons (license per file, listed below). Resized/cropped.
 
-1001.webp: Juhayna | Juhayna full cream milk | CC BY-SA 3.0 Open Food Facts | https://world.openfoodfacts.org/product/6223000350065
 1005.webp:  | Juhayna skimmed yoghurt | CC BY-SA 3.0 Open Food Facts | https://world.openfoodfacts.org/product/6222014351877
 1006.webp: Activia, Danone, Activia yoghurt nature | Activia bifidus na | CC BY-SA 3.0 Open Food Facts | https://world.openfoodfacts.org/product/3033491147067
-1007.webp: Buttermilk-(right)-and-Milk-(left).jpg | Ukko-wc | CC BY-SA 3.0 | https://commons.wikimedia.org/wiki/File:Buttermilk-(right)-and-Milk-(left).jpg
 1008.webp: Feta Greece 2.jpg | Dominik Hundhammer | CC BY-SA 3.0 | https://commons.wikimedia.org/wiki/File:Feta_Greece_2.jpg
-1009.webp: Feta Cheese.jpg | JJ Harrison (https://www.jjharrison.c | CC BY-SA 2.5 | https://commons.wikimedia.org/wiki/File:Feta_Cheese.jpg
 1010.webp: Rumi, similar to Parmigiano.jpg | Sharon Hahn Darlin | CC BY 2.0 | https://commons.wikimedia.org/wiki/File:Rumi,_similar_to_Parmigiano.jpg
 1011.webp: La Vache qui rit | La vache qui rit | CC BY-SA 3.0 Open Food Facts | https://world.openfoodfacts.org/product/3073781192186
 1012.webp: Président | PRÉSIDENT 8 Portions | CC BY-SA 3.0 Open Food Facts | https://world.openfoodfacts.org/product/3228023980186
 1013.webp: White cheddar cheese sliced CNE.jpg | CNEcija12345 | CC BY-SA 4.0 | https://commons.wikimedia.org/wiki/File:White_cheddar_cheese_sliced_CNE.jpg
 1014.webp: Lurpak | Spreadable | CC BY-SA 3.0 Open Food Facts | https://world.openfoodfacts.org/product/5740900404465
 1015.webp: Juhayna | Heavy Whipping Cream | CC BY-SA 3.0 Open Food Facts | https://world.openfoodfacts.org/product/6222014300127
-1016.webp: 2020-05-05 18 21 50 An open carton of a dozen Large Grade A  | Famartin | CC BY-SA 4.0 | https://commons.wikimedia.org/wiki/File:2020-05-05_18_21_50_An_open_carton_of_a_dozen_Large_Grade_A_Chicken_Eggs_from_Egg-land%27s_Best_in_the_Franklin_Farm_section_of_Oak_Hill,_Fairfax_County,_Virginia.jpg
-1017.webp: Brown-eggs.jpg | Photos public domain.com | Public domain | https://commons.wikimedia.org/wiki/File:Brown-eggs.jpg
 1018.webp: Tomato je.jpg | Softeis | CC BY-SA 3.0 | https://commons.wikimedia.org/wiki/File:Tomato_je.jpg
 1019.webp: Solanum tuberosum Red Scarlett20170523 7825.jpg | Bff | CC BY-SA 4.0 | https://commons.wikimedia.org/wiki/File:Solanum_tuberosum_Red_Scarlett20170523_7825.jpg
 1020.webp: Red Onion on White.JPG | Colin | CC BY-SA 3.0 | https://commons.wikimedia.org/wiki/File:Red_Onion_on_White.JPG
@@ -40,13 +35,11 @@ Product photos: Open Food Facts (CC BY-SA 3.0) and Wikimedia Commons (license pe
 1054.webp: Sugar 2xmacro.jpg | Lauri Andler (Phantom) | CC BY-SA 3.0 | https://commons.wikimedia.org/wiki/File:Sugar_2xmacro.jpg
 1055.webp: Bottle 1 liter Sunflower refined oil.jpg | Exgsp Gmbh LLC BOTTLE 1 liter Sunflower refine | CC BY-SA 4.0 | https://commons.wikimedia.org/wiki/File:Bottle_1_liter_Sunflower_refined_oil.jpg
 1056.webp:  | Afia corn oil | CC BY-SA 3.0 Open Food Facts | https://world.openfoodfacts.org/product/6223000263648
-1057.webp: Butterschmalz-3.jpg | Rainer Z ... | CC BY-SA 3.0 | https://commons.wikimedia.org/wiki/File:Butterschmalz-3.jpg
 1058.webp:  | El arosa tea | CC BY-SA 3.0 Open Food Facts | https://world.openfoodfacts.org/product/6222002300337
 1059.webp: Tea bags.jpg | André Karwath aka Aka | CC BY-SA 2.5 | https://commons.wikimedia.org/wiki/File:Tea_bags.jpg
 1060.webp: Nescafé | Nescafé classic | CC BY-SA 3.0 Open Food Facts | https://world.openfoodfacts.org/product/6111018903208
 1061.webp: Turkish coffee on a saucer.jpg | Sa674 | CC BY-SA 4.0 | https://commons.wikimedia.org/wiki/File:Turkish_coffee_on_a_saucer.jpg
 1062.webp: Red lentils - jules (cropped).jpg | jules / stone soup | CC BY 2.0 | https://commons.wikimedia.org/wiki/File:Red_lentils_-_jules_(cropped).jpg
-1063.webp: Ful medames (arabic meal).jpg | Abdullah Geelah | CC BY-SA 3.0 | https://commons.wikimedia.org/wiki/File:Ful_medames_(arabic_meal).jpg
 1064.webp: Liat Portal for Foodie Disorder - Dried Fava Beans with Cumi | HaJunkiyada | CC BY-SA 4.0 | https://commons.wikimedia.org/wiki/File:Liat_Portal_for_Foodie_Disorder_-_Dried_Fava_Beans_with_Cumin.jpg
 1065.webp: BlackEyedPeas.JPG | Toby Hudson | CC BY-SA 3.0 | https://commons.wikimedia.org/wiki/File:BlackEyedPeas.JPG
 1066.webp: Heinz | Heinz Tomato Paste | CC BY-SA 3.0 Open Food Facts | https://world.openfoodfacts.org/product/6221033111318
@@ -142,7 +135,6 @@ Edited Version by: Arad | Public domain | https://commons.wikimedia.org/wiki/Fil
 1183.webp: Iraqi Pastirma-Mosul 02.jpg | Abdulsalam Al Dabbagh | CC BY-SA 4.0 | https://commons.wikimedia.org/wiki/File:Iraqi_Pastirma-Mosul_02.jpg
 1184.webp: Pimiento loaf.jpg | Ejm32 | CC BY-SA 3.0 | https://commons.wikimedia.org/wiki/File:Pimiento_loaf.jpg
 1185.webp: Lamar | Full cream milk | CC BY-SA 3.0 Open Food Facts | https://world.openfoodfacts.org/product/6224001105005
-1186.webp: White cheese from Turkey.jpg | E4024 | CC BY-SA 4.0 | https://commons.wikimedia.org/wiki/File:White_cheese_from_Turkey.jpg
 1187.webp: Beyaz peynir and olives 1.jpg | Oksana Makarenko (UA-Lora) | CC BY-SA 4.0 | https://commons.wikimedia.org/wiki/File:Beyaz_peynir_and_olives_1.jpg
 1188.webp: Panda | Panda Cheese Square Portions 4P | CC BY-SA 3.0 Open Food Facts | https://world.openfoodfacts.org/product/6223000208977
 1189.webp: Cottage Cheese.jpg | Stu Spivack - flickr.com | CC BY-SA 2.0 | https://commons.wikimedia.org/wiki/File:Cottage_Cheese.jpg
@@ -160,7 +152,6 @@ Edited Version by: Arad | Public domain | https://commons.wikimedia.org/wiki/Fil
 1204.webp: Lipton | Peach ice tea | CC BY-SA 3.0 Open Food Facts | https://world.openfoodfacts.org/product/8711327582170
 1205.webp: Spaghetti in Ghana.jpg | Edithobayaa1 | CC BY-SA 4.0 | https://commons.wikimedia.org/wiki/File:Spaghetti_in_Ghana.jpg
 1206.webp: Fideo (coiled vermicelli).JPG | Glane23 | CC BY-SA 3.0 | https://commons.wikimedia.org/wiki/File:Fideo_(coiled_vermicelli).JPG
-1208.webp: AFIA | Afia oil | CC BY-SA 3.0 Open Food Facts | https://world.openfoodfacts.org/product/6133136000386
 1209.webp: Olive oil bottle Bertolli Riserva Premium.jpg | Badagnani (<a href="https://en.wikipedia.org/wiki/User_talk:Badagnani" class="ex | CC BY 3.0 | https://commons.wikimedia.org/wiki/File:Olive_oil_bottle_Bertolli_Riserva_Premium.jpg
 1210.webp: Pure Ghee-Homemade-Maharashtra.jpg | Phadke09 | CC BY-SA 4.0 | https://commons.wikimedia.org/wiki/File:Pure_Ghee-Homemade-Maharashtra.jpg
 1211.webp: Cup of black tea.JPG | AntanO | CC BY-SA 4.0 | https://commons.wikimedia.org/wiki/File:Cup_of_black_tea.JPG
