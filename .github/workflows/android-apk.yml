@@ -23,18 +23,21 @@ jobs:
         with:
           gradle-version: "8.13"
 
+      - name: Stamp build number (used by the in-app update check)
+        run: |
+          if [ "$GITHUB_REF_NAME" = "android-demo-app" ]; then CH=demo; else CH="${GITHUB_REF_NAME//\//-}"; fi
+          echo "window.BM_BUILD={n:${{ github.run_number }},ch:\"$CH\"};" > android/app/src/main/assets/www/build.js
+          cat android/app/src/main/assets/www/build.js
+
       - name: Build release APK
         working-directory: android
-        env:
-          VERSION_CODE: ${{ github.run_number }}
-        run: gradle assembleRelease --no-daemon
+        run: gradle assembleRelease --no-daemon -PbuildNumber=${{ github.run_number }}
 
       # Google Play bundle (.aab), signed with the private upload key stored in GitHub secrets.
       # Skipped when the secrets are missing (e.g. in forks).
       - name: Build signed AAB for Google Play
         id: aab
         env:
-          VERSION_CODE: ${{ github.run_number }}
           KEYSTORE_B64: ${{ secrets.BM_UPLOAD_KEYSTORE_B64 }}
           BM_KEYSTORE_PASSWORD: ${{ secrets.BM_UPLOAD_KEYSTORE_PASSWORD }}
           BM_KEY_ALIAS: ${{ secrets.BM_UPLOAD_KEY_ALIAS }}
@@ -43,7 +46,7 @@ jobs:
           if [ -z "$KEYSTORE_B64" ]; then echo "No upload key secret – skipping AAB"; exit 0; fi
           export BM_KEYSTORE_FILE="$RUNNER_TEMP/upload.jks"
           echo "$KEYSTORE_B64" | base64 -d > "$BM_KEYSTORE_FILE"
-          (cd android && gradle bundleRelease --no-daemon)
+          (cd android && gradle bundleRelease --no-daemon -PbuildNumber=${{ github.run_number }})
           rm -f "$BM_KEYSTORE_FILE"
           cp android/app/build/outputs/bundle/release/app-release.aab "BM-Supermarket-v1.0.${{ github.run_number }}.aab"
           echo "file=BM-Supermarket-v1.0.${{ github.run_number }}.aab" >> "$GITHUB_OUTPUT"
