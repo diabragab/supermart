@@ -1969,6 +1969,11 @@ async function pushOrdersNow(){if(!PROD||!S.auth)return;try{await pushOrdersProd
 const newOrderId=()=>"BM-"+Date.now().toString(36).slice(-5).toUpperCase()+Math.floor(Math.random()*36*36).toString(36).toUpperCase().padStart(2,"0");
 /* ---------- in-app update check (new APK on GitHub releases of the same channel) ---------- */
 const BLD=window.BM_BUILD||{n:0,ch:""};
+/* Google Play does not allow apps that facilitate tobacco sales: the Play build hides those sections from customers
+   (staff POS/inventory still see everything) */
+const NOSALE=BLD.play?["tobacco"]:[];
+const cCats=()=>CATS.filter(c=>!NOSALE.includes(c[0]));
+const cProds=()=>NOSALE.length?S.products.filter(p=>!NOSALE.includes(p.c)):S.products;
 async function checkUpdate(manual){
   if(!BLD.n||!BLD.ch){if(manual)toast("النسخة دي مش من البناء الرسمي");return}
   if(!manual&&Date.now()-(S.updAt||0)<6*36e5)return;
@@ -2264,7 +2269,7 @@ function pcard(p){
 }
 function custHome(){
   const c=me();
-  const offers=S.products.filter(p=>p.offer);
+  const offers=cProds().filter(p=>p.offer);
   const best=[2018,2005,1050,1084,2252,1073,1052,2042,2888,1054,2596].map(prod).filter(Boolean);
   const addr=c&&c.addr&&c.addr[0]?c.addr[0].split("–")[0].trim():"القاهرة";
   return `<header class="hero-top"><div class="row"><span class="logo">B<i>&amp;</i>M</span><div class="sp"><div class="hello">${c?`أهلاً، ${esc(c.name.split(" ")[0])} 👋`:"أهلاً بيك في B&amp;M 👋"}</div><div class="loc">${ic("pin")} التوصيل إلى <b>${esc(addr)}</b></div></div><button class="ib" data-a="tab" data-v="cart">${ic("cart")}${cartCount()?`<i class="dot">${cartCount()}</i>`:""}</button></div>
@@ -2279,7 +2284,7 @@ function custHome(){
    ${S.coupon?`<div class="coupon" style="margin-top:10px"><span style="font-size:24px">🎟️</span><div class="sp sm"><b>عندك كوبون: ${esc(S.coupon.l)}</b><div class="xs muted">هيتطبق أوتوماتيك في السلة • صالح النهارده</div></div></div>`:""}
    <div class="card row" style="margin-top:10px;padding:10px 14px"><span style="font-size:22px">🛵</span><div class="sp sm"><b>توصيل مجاني</b> للطلبات فوق 300 ج.م • التوصيل خلال 45 دقيقة</div></div>
    <div class="sec"><h2>الأقسام</h2><a data-a="tab" data-v="cats">الكل</a></div>
-   <div class="cats anim">${(CATS.length>12?CATS.slice(0,11):CATS).map(([k,n,e])=>`<button class="cat" data-a="go" data-v="cat" data-x="${k}" style="--c:var(--c-${k})"><span>${e}</span>${n}</button>`).join("")}${CATS.length>12?`<button class="cat" data-a="tab" data-v="cats" style="--c:var(--sunk)"><span>🗂️</span>كل الأقسام</button>`:""}</div>
+   <div class="cats anim">${(cCats().length>12?cCats().slice(0,11):cCats()).map(([k,n,e])=>`<button class="cat" data-a="go" data-v="cat" data-x="${k}" style="--c:var(--c-${k})"><span>${e}</span>${n}</button>`).join("")}${cCats().length>12?`<button class="cat" data-a="tab" data-v="cats" style="--c:var(--sunk)"><span>🗂️</span>كل الأقسام</button>`:""}</div>
    <div class="sec"><h2>عروض اليوم</h2><a data-a="go" data-v="cat" data-x="offers">عرض الكل</a></div>
    <div class="hscroll anim">${offers.map(pcard).join("")}</div>
    <div class="sec"><h2>الأكثر مبيعاً</h2></div>
@@ -2287,12 +2292,12 @@ function custHome(){
   </main>${spunToday()?"":`<button class="wheel-fab" data-a="wheel"><span>🎡</span><b>اكسب</b></button>`}`;
 }
 function custCats(){
-  return topbar("الأقسام")+`<main class="main"><div class="col anim">${CATS.map(([k,n,e])=>{const c=S.products.filter(p=>p.c===k).length;return `<button class="card row" data-a="go" data-v="cat" data-x="${k}"><span class="ico" style="font-size:28px;background:var(--c-${k})">${e}</span><div class="sp" style="text-align:start"><b>${n}</b><div class="xs muted">${c} منتج</div></div><span class="muted">←</span></button>`}).join("")}</div></main>`;
+  return topbar("الأقسام")+`<main class="main"><div class="col anim">${cCats().map(([k,n,e])=>{const c=cProds().filter(p=>p.c===k).length;return `<button class="card row" data-a="go" data-v="cat" data-x="${k}"><span class="ico" style="font-size:28px;background:var(--c-${k})">${e}</span><div class="sp" style="text-align:start"><b>${n}</b><div class="xs muted">${c} منتج</div></div><span class="muted">←</span></button>`}).join("")}</div></main>`;
 }
 function custCat(){
-  const k=R.x;const list=k==="offers"?S.products.filter(p=>p.offer):S.products.filter(p=>p.c===k);
+  const k=R.x;const list=k==="offers"?cProds().filter(p=>p.offer):cProds().filter(p=>p.c===k);
   const name=k==="offers"?"العروض 🔥":CATS.find(c=>c[0]===k)[1];
-  return topbar(name)+`<main class="main"><div class="chips" style="margin-bottom:12px"><button class="chip ${k==="offers"?"on":""}" data-a="rgo" data-v="cat" data-x="offers">🔥 العروض</button>${CATS.map(([c,n])=>`<button class="chip ${c===k?"on":""}" data-a="rgo" data-v="cat" data-x="${c}">${n}</button>`).join("")}</div><div class="pgrid anim">${list.map(pcard).join("")}</div></main>`;
+  return topbar(name)+`<main class="main"><div class="chips" style="margin-bottom:12px"><button class="chip ${k==="offers"?"on":""}" data-a="rgo" data-v="cat" data-x="offers">🔥 العروض</button>${cCats().map(([c,n])=>`<button class="chip ${c===k?"on":""}" data-a="rgo" data-v="cat" data-x="${c}">${n}</button>`).join("")}</div><div class="pgrid anim">${list.map(pcard).join("")}</div></main>`;
 }
 function custSearch(){
   return topbar("البحث")+`<main class="main"><div class="search"><span>${ic("search")}</span><input id="q" placeholder="اكتب اسم المنتج" autocomplete="off"></div><div id="qr" style="margin-top:12px"></div></main>`;
@@ -2300,7 +2305,7 @@ function custSearch(){
 function searchResults(q){
   q=q.trim();const el=$("#qr");if(!el)return;
   if(!q){el.innerHTML=`<div class="sm muted b" style="margin-bottom:8px">عمليات بحث شائعة</div><div class="chips" style="flex-wrap:wrap">${["لبن","رز","زيت","فراخ","عصير","جبنة","شاي"].map(s=>`<button class="chip" data-a="qs" data-v="${s}">${s}</button>`).join("")}</div>`;return}
-  const r=S.products.filter(p=>p.n.includes(q)||p.bc.includes(q));
+  const r=cProds().filter(p=>p.n.includes(q)||p.bc.includes(q));
   el.innerHTML=r.length?`<div class="pgrid anim">${r.map(pcard).join("")}</div>`:`<div class="empty"><div>🔎</div>مفيش نتايج لـ "${esc(q)}"</div>`;
 }
 function prodSheet(id){
