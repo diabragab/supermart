@@ -1969,9 +1969,11 @@ async function pushOrdersNow(){if(!PROD||!S.auth)return;try{await pushOrdersProd
 const newOrderId=()=>"BM-"+Date.now().toString(36).slice(-5).toUpperCase()+Math.floor(Math.random()*36*36).toString(36).toUpperCase().padStart(2,"0");
 /* ---------- in-app update check (new APK on GitHub releases of the same channel) ---------- */
 const BLD=window.BM_BUILD||{n:0,ch:""};
-/* Google Play does not allow apps that facilitate tobacco sales: the Play build hides those sections from customers
-   (staff POS/inventory still see everything) */
-const NOSALE=BLD.play?["tobacco"]:[];
+/* Google Play does not allow apps that facilitate tobacco sales: tobacco is hidden from customers in every build
+   (browse, search, offers, cart, reorder). Staff POS/inventory still see and sell everything. */
+const NOSALE=["tobacco"];
+const noSale=p=>!!p&&NOSALE.includes(p.c);
+if(Array.isArray(S.cart))S.cart=S.cart.filter(l=>!noSale(S.products.find(x=>x.id===l.id)));
 const cCats=()=>CATS.filter(c=>!NOSALE.includes(c[0]));
 const cProds=()=>NOSALE.length?S.products.filter(p=>!NOSALE.includes(p.c)):S.products;
 async function checkUpdate(manual){
@@ -2308,7 +2310,7 @@ function searchResults(q){
   const r=cProds().filter(p=>p.n.includes(q)||p.bc.includes(q));
   el.innerHTML=r.length?`<div class="pgrid anim">${r.map(pcard).join("")}</div>`:`<div class="empty"><div>🔎</div>مفيش نتايج لـ "${esc(q)}"</div>`;
 }
-function prodSheet(id){
+function prodSheet(id){if(!isStaff()&&noSale(prod(id)))return;
   const p=prod(id);let q=p.kg?1:1;
   const s=sheet(`<div class="pimg" style="--c:var(--c-${p.c})">${pic(p)}</div>
    <h2 style="margin-top:14px">${esc(p.n)}</h2>
@@ -2319,7 +2321,7 @@ function prodSheet(id){
   s.querySelectorAll("[data-q]").forEach(b=>b.onclick=()=>{q=Math.max(step,r2(q+(b.dataset.q==="+"?step:-step)));s.querySelector("#pq").textContent=qty(p,q);s.querySelector("#pt").textContent=fmt(price(p)*q)});
   const a=s.querySelector("#padd");if(a)a.onclick=()=>{const r=s.querySelector(".sheet>div:nth-child(2)").getBoundingClientRect();if(addCart(p.id,q)!==false){closeSheet();flyToCart(p.e,r)}};
 }
-function addCart(id,q){const p=prod(id);q=q||(p.kg?1:1);const l=S.cart.find(x=>x.id===id);const cur=l?l.q:0;if(cur+q>p.st){toast(`⚠️ المتاح من ${p.n}: ${qty(p,p.st)} بس`);return false}if(l)l.q=r2(l.q+q);else S.cart.push({id,q});vib();save();if(R.tab==="cart")render();else updCartBadges();toast(`✓ اتضاف للسلة: ${p.n}`)}
+function addCart(id,q){const p=prod(id);if(noSale(p))return false;q=q||(p.kg?1:1);const l=S.cart.find(x=>x.id===id);const cur=l?l.q:0;if(cur+q>p.st){toast(`⚠️ المتاح من ${p.n}: ${qty(p,p.st)} بس`);return false}if(l)l.q=r2(l.q+q);else S.cart.push({id,q});vib();save();if(R.tab==="cart")render();else updCartBadges();toast(`✓ اتضاف للسلة: ${p.n}`)}
 function updCartBadges(){const n=cartCount();document.querySelectorAll('[data-a=tab][data-v=cart]').forEach(b=>{let d=b.querySelector(".dot");if(!n){if(d)d.remove();return}if(!d){d=document.createElement("i");d.className="dot";b.appendChild(d)}d.textContent=n})}
 function couponDisc(sub){const c=S.coupon;if(!c)return 0;if(c.t==="pct")return r2(Math.min(sub*c.v/100,100));if(c.t==="amt")return sub>=(c.min||150)?Math.min(c.v,sub):0;return 0}
 function cartTotals(delivery){const sub=cartSub();let fee=delivery&&sub<300?15:0;if(S.coupon&&S.coupon.t==="ship")fee=0;const disc=couponDisc(sub);return{sub,fee,disc,total:r2(Math.max(0,sub+fee-disc))}}
@@ -2802,7 +2804,7 @@ const A={
   checkout:()=>checkoutSheet(),
   vieworder:v=>{closeAll();go("order",{x:v,root:"orders"})},
   custcancel:v=>{const o=S.orders.find(x=>x.id===v);if(o.st!==0)return toast("الطلب بدأ تجهيزه ومينفعش يتلغي");o.st=-1;if(PROD){o.dirty=true;pushOrdersNow()}render();toast("تم إلغاء الطلب")},
-  reorder:v=>{const o=S.orders.find(x=>x.id===v);o.items.forEach(i=>{const l=S.cart.find(x=>x.id===i.id);if(l)l.q+=i.q;else S.cart.push({id:i.id,q:i.q})});tabTo("cart");toast("✓ المنتجات اتضافت للسلة")},
+  reorder:v=>{const o=S.orders.find(x=>x.id===v);o.items.filter(i=>!noSale(prod(i.id))).forEach(i=>{const l=S.cart.find(x=>x.id===i.id);if(l)l.q+=i.q;else S.cart.push({id:i.id,q:i.q})});tabTo("cart");toast("✓ المنتجات اتضافت للسلة")},
   qs:v=>{$("#q").value=v;searchResults(v)},
   addaddr:()=>{const s=sheet(`<h2>عنوان جديد</h2><input id="na" placeholder="المنطقة – الشارع – رقم العمارة – الدور"><button class="btn pri blk" style="margin-top:12px" id="naok">حفظ</button>`);s.querySelector("#naok").onclick=()=>{const v=s.querySelector("#na").value.trim();if(!v)return;me().addr.push(v);markDirty(me());closeSheet();render()}},
   /* admin */
