@@ -106,6 +106,22 @@ service cloud.firestore {
                 && request.auth.token.firebase.sign_in_provider == 'google.com'));
     }
 
+    // Passkeys + sign-in restore on a new phone. The doc id is sha256 of a 64-byte secret that only
+    // the user's passkey / restore key holds, and the doc holds that user's sign-in encrypted with it.
+    match /keys/{kid} {
+      allow get: if kid.matches('^[0-9a-f]{64}$');   // before sign-in; the id itself is the secret
+      allow list: if signedIn() && resource.data.uid == request.auth.uid;   // "my passkeys"
+      allow delete: if signedIn() && resource.data.uid == request.auth.uid;
+      allow create: if signedIn() && kid.matches('^[0-9a-f]{64}$')
+        && exists(userDoc(request.auth.uid))
+        && request.resource.data.keys().hasOnly(['uid', 't', 'c', 'n', 'at'])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.t in ['p', 'r']
+        && request.resource.data.c is string && request.resource.data.c.size() < 2000
+        && request.resource.data.get('n', '') is string && request.resource.data.get('n', '').size() <= 60;
+      allow update: if false;
+    }
+
     match /orders/{orderId} {
       function myProfile() { return get(userDoc(request.auth.uid)).data; }
       allow get: if signedIn() && (resource.data.uid == request.auth.uid || isStaff());

@@ -2165,7 +2165,7 @@ async function checkUpdate(manual){
   }catch(e){if(manual)toast("📴 مش قادر يشيك على التحديثات دلوقتي")}
 }
 const verCard=()=>`<div class="card row" style="margin-top:14px"><span>📱</span><div class="sp sm"><b>نسخة التطبيق</b><div class="xs muted ltr" style="text-align:right">1.0.${BLD.n||0}</div></div><button class="btn sm" data-a="chkupd">🔄 تحقق من التحديثات</button></div>`;
-function forceLogout(msg){S.session=null;S.auth=null;memPw=null;guest=false;R={tab:"login"};hist.length=0;closeAll();save();render();if(msg)toast(msg)}
+function forceLogout(msg){dropRestoreKey();S.session=null;S.auth=null;memPw=null;guest=false;R={tab:"login"};hist.length=0;closeAll();save();render();if(msg)toast(msg)}
 async function syncProd(manual){
   if(!S.session){DB.status="local";return}
   if(DB.busy)return;DB.busy=true;
@@ -2206,7 +2206,7 @@ function startSession(prof,offline,email,p){
   else{if(S.pendingPts){S.pendingBonus=Math.min(100,(S.pendingBonus||0)+S.pendingPts);S.pendingPts=0}R={tab:after||"home"}}
   hist.length=0;guest=false;closeAll();render();
   toast((offline?"📴 دخول بدون إنترنت – ":"")+`أهلاً ${String(prof.name||"").split(" ")[0]} 👋`);
-  if(!offline)syncAccounts();
+  if(!offline){syncAccounts();setTimeout(ensureRestoreKey,1500)}
 }
 /* phone or email → the Firebase login behind it (logins/{phone|email}); anything else = staff username */
 async function resolveLogin(id){
@@ -2270,6 +2270,107 @@ function createCustomer(uid,doc,lk){
   const w=[["users/"+uid,doc],["logins/"+doc.phone,Object.assign({uid},lk)]];
   if(doc.email)w.push(["logins/"+doc.email,Object.assign({uid},lk)]);
   return dbCommit(w);
+}
+/* ---------- passkeys + sign-in restore on a new phone (Credential Manager) ----------
+   No WebAuthn server on the free Firebase plan, so every passkey / restore key carries a random
+   64-byte secret as its user id. The phone only hands it back after the passkey is unlocked
+   (fingerprint / screen lock) or, for the restore key, inside a restored backup of this app.
+   The secret names a Firestore doc keys/{sha256(secret)} that holds this account's sign-in
+   (Firebase refresh token) encrypted with AES-GCM under another hash of the same secret. */
+const NB=()=>window.BMNative&&window.BMNative.credInfo?window.BMNative:null;
+const credInfo=()=>{try{return JSON.parse(NB().credInfo())}catch(e){return{}}};
+const canPasskey=()=>PROD&&!!NB()&&!!credInfo().passkey;
+const canRestore=()=>PROD&&!!NB()&&!!credInfo().restore;
+const credWait={};
+window.bmCred=(k,ok,d)=>{const f=credWait[k];delete credWait[k];if(f)f({ok,d})};
+const credCall=(k,fn)=>new Promise(res=>{credWait[k]=res;try{fn()}catch(e){delete credWait[k];res({ok:false,d:String(e)})}});
+Object.assign(AERR,{KEY_GONE:"الباس كي ده اتلغى من الحساب – ادخل بكلمة السر",TOKEN_EXPIRED:"الدخول المحفوظ انتهى (غالباً كلمة السر اتغيرت) – ادخل بكلمة السر",INVALID_REFRESH_TOKEN:"الدخول المحفوظ انتهى – ادخل بكلمة السر",USER_NOT_FOUND:"الحساب ده مش موجود"});
+/* save this session's sign-in under a new secret; returns the doc id */
+async function keyPut(secret,type,label){
+  if(!S.auth||!S.auth.refreshToken)throw new Error("TOKEN_EXPIRED");
+  await token();
+  const n=NB(),kid=n.kid(secret),c=n.seal(secret,S.auth.refreshToken);
+  if(!/^[0-9a-f]{64}$/.test(kid)||!c)throw new Error("التشفير مش شغال على الجهاز ده");
+  await dbPut("keys",kid,{uid:S.auth.uid,t:type,c,n:String(label||"").slice(0,60),at:Date.now()});
+  return kid;
+}
+/* a secret handed back by a passkey / restore key → signed in */
+async function keySignIn(secret){
+  const n=NB(),kid=n.kid(secret);
+  S.auth=null;
+  const d=await dbGet("keys",kid);if(!d||!d.c)throw new Error("KEY_GONE");
+  const rt=n.open(secret,d.c);if(!rt)throw new Error("KEY_GONE");
+  S.auth={uid:d.uid,refreshToken:rt,exp:0};
+  try{await token()}catch(e){S.auth=null;save();throw e}
+  const u=await dbGet("users",S.auth.uid),prof=profOf(S.auth.uid,u);
+  if(!prof){S.auth=null;save();throw new Error("الحساب ده مش مفعّل")}
+  applyUser(S.auth.uid,u);startSession(prof,false);
+}
+/* Google Play (from April 2027): moving to a new phone must sign the user back in by itself.
+   Each signed-in phone keeps one restore key; Android carries it in the backup / phone-to-phone copy. */
+let rkBusy=false,rkTried=false;
+async function ensureRestoreKey(){
+  if(rkBusy||!canRestore()||!S.session||S.session.offline||!S.auth)return;
+  const uid=S.auth.uid,mark=credInfo().rk;if(mark===uid&&S.rkid)return;
+  rkBusy=true;
+  try{
+    const secret=NB().newSecret(),label=S.session.type==="cust"?S.session.phone:S.session.u;
+    const kid=await keyPut(secret,"r",label);
+    const r=await credCall("rkc",()=>NB().restoreCreate(secret,uid,label||uid,S.session.name||label||"B&M"));
+    if(!r.ok){dbDel("keys",kid).catch(()=>{});return}
+    const old=S.rkid;S.rkid=kid;save();
+    if(mark&&old&&old!==kid)dbDel("keys",old).catch(()=>{}); /* only this phone's own older key (a restored copy may belong to the old phone) */
+  }catch(e){}finally{rkBusy=false}
+}
+/* new phone (or app data restored): sign in silently once per launch, no taps */
+async function tryRestore(){
+  if(rkTried||S.session||!canRestore())return;rkTried=true;
+  const r=await credCall("rkg",()=>NB().restoreGet());
+  if(!r.ok||S.session)return;
+  toast("⏳ بنرجّعلك حسابك على الموبايل الجديد…");
+  try{await keySignIn(r.d)}catch(e){toast(aErr(e));NB().restoreClear()}
+}
+/* sign-out: this phone's restore key goes (Android keeps it otherwise) and so does its saved sign-in */
+function dropRestoreKey(){
+  const kid=S.rkid,a=S.auth;S.rkid=null;
+  if(NB()&&canRestore())try{NB().restoreClear()}catch(e){}
+  if(!kid||!a||!a.refreshToken)return;
+  (async()=>{let t=a.idToken;
+    if(!t||Date.now()>a.exp-60e3){const r=await fetchT(`https://securetoken.googleapis.com/v1/token?key=${encodeURIComponent(CFG.apiKey)}`,{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},body:"grant_type=refresh_token&refresh_token="+encodeURIComponent(a.refreshToken)});t=(await r.json()).id_token}
+    if(t)await fetchT(dbUrl("keys/"+kid),{method:"DELETE",headers:{Authorization:"Bearer "+t}});
+  })().catch(()=>{});
+}
+async function passkeyLogin(){
+  if(!canPasskey())return toast("الباس كي محتاج أندرويد 9 أو أحدث");
+  const r=await credCall("pkg",()=>NB().passkeyGet());
+  if(!r.ok){if(r.d==="cancel")return;return toast(r.d==="none"?"مفيش باس كي محفوظ لحسابك – ادخل بكلمة السر مرة وبعدين اعمل باس كي من \"حسابي\"":"الباس كي مكملش: "+r.d)}
+  toast("⏳ جاري تسجيل الدخول…");
+  try{await keySignIn(r.d)}catch(e){toast(aErr(e))}
+}
+async function passkeyAdd(){
+  if(!canPasskey())return toast("الباس كي محتاج أندرويد 9 أو أحدث");
+  if(!S.session||S.session.offline||!S.auth)return toast("📴 محتاج إنترنت – اخرج وادخل تاني وإنت أونلاين");
+  const s=S.session,label=s.type==="cust"?s.phone:s.u;
+  let kid;
+  try{const secret=NB().newSecret();kid=await keyPut(secret,"p",label);
+    const r=await credCall("pkc",()=>NB().passkeyCreate(secret,label||s.uid,s.name||label));
+    if(!r.ok){dbDel("keys",kid).catch(()=>{});if(r.d!=="cancel")toast("الباس كي ماتعملش: "+r.d);return}
+    toast("✓ الباس كي اتعمل – المرة الجاية ادخل ببصمتك");closeAll();passkeySheet();
+  }catch(e){if(kid)dbDel("keys",kid).catch(()=>{});toast(aErr(e))}
+}
+async function myKeys(){const uid=S.auth&&S.auth.uid;if(!uid)return[];return(await dbQuery("keys","uid",uid)).filter(k=>k.uid===uid)}
+function passkeyCard(){return canPasskey()?`<div class="card list menu" style="margin-top:14px"><button class="li sm" data-a="pkmenu"><span class="ico">🔑</span><div class="sp"><b>الدخول بالباس كي</b><div class="xs muted">ادخل ببصمتك أو قفل الشاشة من غير كلمة سر</div></div><span>←</span></button></div>`:""}
+function passkeySheet(){
+  const s=sheet(`<h2>🔑 الباس كي</h2><p class="sm muted">الباس كي بيخليك تدخل ببصمتك أو قفل الشاشة بدل كلمة السر، وبيتحفظ في مدير كلمات السر بتاع جوجل فيشتغل على أي موبايل أندرويد عليه حسابك.</p>
+   <div class="card list" id="pk_l"><div class="li sm muted">⏳ جاري التحميل…</div></div>
+   <button class="btn pri blk" style="margin-top:12px" id="pk_add">+ إنشاء باس كي</button>`);
+  s.querySelector("#pk_add").onclick=passkeyAdd;
+  const box=s.querySelector("#pk_l");
+  const load=()=>myKeys().then(l=>{l=l.filter(k=>k.t==="p").sort((a,b)=>(b.at||0)-(a.at||0));
+    box.innerHTML=l.length?l.map(k=>`<div class="li sm"><span>🔑</span><div class="sp"><b>باس كي</b><div class="xs muted">اتعمل ${new Date(+k.at||0).toLocaleDateString("ar-EG")}</div></div><button class="btn sm red" data-k="${esc(k._id)}">إلغاء</button></div>`).join(""):`<div class="li sm muted">مفيش باس كي لسه</div>`;
+    box.querySelectorAll("[data-k]").forEach(b=>b.onclick=async()=>{b.disabled=true;try{await dbDel("keys",b.dataset.k);toast("✓ الباس كي اتلغى (تقدر كمان تمسحه من مدير كلمات السر)");load()}catch(e){b.disabled=false;toast(aErr(e))}})
+  }).catch(e=>{box.innerHTML=`<div class="li sm muted">${esc(aErr(e))}</div>`});
+  if(S.auth)load();else box.innerHTML=`<div class="li sm muted">📴 محتاج إنترنت</div>`;
 }
 /* ---------- Google sign-in (native Android account picker → Firebase signInWithIdp) ---------- */
 const canGoogle=()=>PROD&&!!CFG.googleClientId&&!!(window.BMNative&&window.BMNative.googleSignIn);
@@ -2393,6 +2494,7 @@ window.ic=ic;function bnav(items){return `<nav class="bnav">${items.map(([k,ic,l
 let loginMode="login";
 function loginView(){
   const reg=loginMode==="reg";
+  if(!rkTried&&!S.session&&canRestore())setTimeout(tryRestore,400);
   return `<div class="login"><i class="blob b1"></i><i class="blob b2"></i><div class="hero"><div class="logo">B<i>&amp;</i>M</div><p>سوبر ماركت – كل احتياجات بيتك لحد باب البيت</p></div>
   <div class="box">
    <div class="seg" style="margin-bottom:14px"><button class="${!reg?"on":""}" data-a="lmode" data-v="login">تسجيل الدخول</button><button class="${reg?"on":""}" data-a="lmode" data-v="reg">حساب جديد</button></div>
@@ -2406,6 +2508,7 @@ function loginView(){
    </form>
    ${canGoogle()?`<div class="row" style="margin:14px 0 10px;gap:10px"><span class="sp" style="height:1px;background:var(--line)"></span><span class="xs muted">أو</span><span class="sp" style="height:1px;background:var(--line)"></span></div>
    <button class="btn blk" data-a="google" style="display:flex;align-items:center;justify-content:center;gap:10px;background:#fff;color:#1f1f1f;border:1px solid #dadce0;box-shadow:none"><svg width="20" height="20" viewBox="0 0 48 48"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg><b>المتابعة بحساب جوجل</b></button>`:""}
+   ${!reg&&canPasskey()?`<button class="btn blk" data-a="pklogin" style="margin-top:10px;display:flex;align-items:center;justify-content:center;gap:10px">🔑 <b>الدخول بالباس كي</b></button>`:""}
    ${reg?`<p class="xs muted" style="margin:10px 0 0">التسجيل هنا للعملاء فقط. حسابات الموظفين بيعملها المدير من لوحة التحكم.</p><p class="xs muted" style="margin:6px 0 0">بإنشاء الحساب إنت موافق على <a href="${PRIVACY_URL}" style="color:var(--pri)">سياسة الخصوصية</a>.</p>`:PROD?`<p class="xs muted" style="margin:10px 0 0">الموظفين: ادخلوا باسم المستخدم اللي المدير عملهولكم.</p>${OWNER_FREE?`<button class="btn gold blk" style="margin-top:10px" data-a="ownersetup">👑 إعداد حساب المالك (أول مرة بس)</button>`:""}`:`
    <div class="demo"><div class="xs b muted">حسابات تجريبية للعرض (اضغط للدخول):</div>
     <button data-a="quick" data-v="admin">👑 <b>المالك / الأدمن</b><span class="sp"></span><span class="ltr muted xs">admin / 1234</span></button>
@@ -2574,6 +2677,7 @@ function custProfile(){
    <div class="grid2" style="margin-top:10px"><div class="kpi"><div class="l">نقاط الولاء 🎁</div><div class="v num">${c.pts}</div><div class="d muted">= ${fmt(c.pts/10)} خصم</div></div><div class="kpi"><div class="l">طلباتي</div><div class="v num">${n}</div></div></div>
    <div class="sec"><h2>عناويني</h2><a data-a="addaddr">+ إضافة</a></div>
    <div class="card list">${c.addr.map(a=>`<div class="li sm">📍 ${esc(a)}</div>`).join("")}</div>
+   ${passkeyCard()}
    ${themeCard()}
     ${verCard()}<button class="btn red blk" style="margin-top:14px" data-a="logout">تسجيل الخروج</button>
    <div class="card list menu" style="margin-top:14px"><a class="li sm" href="${PRIVACY_URL}"><span class="ico">🔒</span><b class="sp">سياسة الخصوصية</b><span>←</span></a><button class="li sm" data-a="delacct" style="color:var(--sale)"><span class="ico">🗑️</span><b class="sp">حذف حسابي نهائياً</b><span>←</span></button></div>
@@ -2609,7 +2713,9 @@ async function delAcctProd(c){
   if(S.auth.uid!==c.uid)throw new Error("الحساب اللي اخترته مش هو الحساب ده");
   const keys=[c.phone];if(c.email)keys.push(String(c.email).toLowerCase());
   const own=[];for(const k of keys){try{const d=await dbGet("logins",k);if(d&&d.uid===c.uid)own.push(k)}catch(e){}}
-  await dbCommitRaw([{delete:FS_BASE()+"/users/"+c.uid},...own.map(k=>({delete:FS_BASE()+"/logins/"+k}))]);
+  let ks=[];try{ks=(await myKeys()).map(k=>k._id)}catch(e){}
+  await dbCommitRaw([{delete:FS_BASE()+"/users/"+c.uid},...own.map(k=>({delete:FS_BASE()+"/logins/"+k})),...ks.map(k=>({delete:FS_BASE()+"/keys/"+k}))]);
+  S.rkid=null;if(canRestore())try{NB().restoreClear()}catch(e){}
   await authCall("delete",{idToken:S.auth.idToken});
   delAcctLocal(c);
 }
@@ -2864,6 +2970,7 @@ function aMore(){
   const items=[["reports","📈","التقارير","مبيعات، أرباح، أصناف"],["invoices","🧾","سجل الفواتير","إعادة طباعة ومرتجعات"],["customers","👥","العملاء","نقاط الولاء والطلبات"],["staff","🧑‍💼","الموظفين والصلاحيات",""],["shift","💰","الوردية والخزنة","فتح وقفل الوردية"],["settings","⚙️","الإعدادات","المتجر، الطابعة، المظهر"]].filter(x=>can(x[0]));
   return aTop("المزيد")+`<main class="main"><div class="card row"><span class="av">${esc(s.name.replace("أ. ","")[0])}</span><div class="sp"><b>${esc(s.name)}</b><div class="sm muted">${ROLES[s.role]} • <span class="ltr">${s.u}</span></div></div></div>
   <div class="card list menu" style="margin-top:12px">${items.map(([k,i,n,d])=>`<button class="li" data-a="go" data-v="${k}"><span class="ico">${i}</span><div class="sp"><b>${n}</b>${d?`<div class="xs muted">${d}</div>`:""}</div><span>←</span></button>`).join("")}</div>
+  ${passkeyCard()}
   ${themeCard()}
   ${verCard()}<button class="btn red blk" style="margin-top:14px" data-a="logout">تسجيل الخروج</button>
   <p class="xs muted" style="text-align:center;margin-top:16px">B&amp;M Supermarket • نسخة العرض 1.0</p></main>`;
@@ -3041,7 +3148,9 @@ const A={
   guest:()=>{guest=true;R={tab:"home"};S.session=null;render()},
   tologin:()=>{guest=false;S.session=null;R={tab:"login"};loginMode="login";render()},
   delacct:()=>delAcctSheet(),
-  logout:()=>{guest=false;S.session=null;S.auth=null;memPw=null;save();R={tab:"login"};hist.length=0;closeAll();render()},
+  pklogin:()=>passkeyLogin(),
+  pkmenu:()=>passkeySheet(),
+  logout:()=>{dropRestoreKey();guest=false;S.session=null;S.auth=null;memPw=null;save();R={tab:"login"};hist.length=0;closeAll();render()},
   theme:v=>{S.theme=v;render()},
   prod:v=>prodSheet(+v),
   addcart:(v,b)=>{const p=prod(+v);if(p.kg)return prodSheet(p.id);const r=b.getBoundingClientRect();if(addCart(p.id,1)!==false)flyToCart(p.e,r)},
