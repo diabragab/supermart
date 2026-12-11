@@ -9,6 +9,10 @@
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@style/AppTheme">
+        <!-- Android 16+: let Restore Credentials keys come back with the app's backup / phone-to-phone copy -->
+        <property
+            android:name="android.app.backup.PROPERTY_USE_RESTRICTED_BACKUP_MODE"
+            android:value="false" />
         <activity
             android:name=".MainActivity"
             android:exported="true"

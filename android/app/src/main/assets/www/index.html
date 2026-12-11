@@ -1754,7 +1754,7 @@ async function loadImg(id,iv){
   let c=await idbGet(id);
   if(!c||c.iv<iv){
     if(typeof PROD==="undefined"||!PROD){IMGW.delete(id+":"+iv);return}
-    let d;try{d=await dbGet("pimg","p"+id)}catch(e){IMGW.delete(id+":"+iv);return} /* offline: try again on a later screen */
+    let d;try{d=await fetchImg(id,iv)}catch(e){IMGW.delete(id+":"+iv);return} /* offline: try again on a later screen */
     if(!d||!d.d)return;c={iv:Math.max(+d.v||0,iv),d:d.d};idbPut(id,c)}
   setImg(id,iv,c.d)}
 /* shrink a camera / gallery photo to at most 480px, as webp (or jpeg) under ~180 KB */
@@ -1927,124 +1927,103 @@ async function fetchAcc(id){
     DB.status="online";return d;
   }catch(e){DB.status="error"}
 }
-/* ================= PRODUCTION AUTH (Firebase Authentication + Firestore "users") =================
-   Turned on when config.js has projectId + apiKey (and auth !== false).
-   Customers sign in with their mobile number, staff with a username. Both are Firebase
-   Email/Password accounts behind the scenes (<phone>@customers… / <username>@staff…),
-   which works on the free Spark plan. Role + profile live in Firestore users/{uid}. */
-const PROD=!!(CFG.projectId&&CFG.apiKey&&CFG.auth!==false);
+/* ================= PRODUCTION BACKEND (Cloudflare Worker + D1, see /worker) =================
+   Turned on when config.js has BM_API.url. Customers sign in with mobile number or email,
+   staff with a username; Google and passkeys too. The server keeps users, orders, products,
+   stock, invoices and photos; the app polls GET /sync every 30 s while it is open. */
+const API=(window.BM_API&&window.BM_API.url||"").replace(/\/$/,"");
+if(window.BM_API&&window.BM_API.googleClientId)CFG.googleClientId=window.BM_API.googleClientId;
+const PROD=!!API;
+if(PROD)DB.on=true;
 const PRIVACY_URL=CFG.privacyUrl||"https://diabragab.github.io/supermart/privacy.html";
-const DOM_C="customers.bm-market.app",DOM_S="staff.bm-market.app";
 const STAFF_ROLES=["owner","manager","cashier","inventory","accountant"];
 let memPw=null,OWNER_FREE=false;
-if(PROD&&S.acct!=="fb"){S.users=[];S.customers=[];S.orders=[];S.session=null;S.auth=null;S.creds={};S.acct="fb";save()} /* drop demo accounts once */
+/* first start on the Cloudflare backend: forget the Firebase accounts, sessions and sync state (catalog/stock stay on the phone) */
+if(PROD&&S.acct!=="cf"){S.users=[];S.customers=[];S.orders=[];S.session=null;S.auth=null;S.creds={};S.loginMap={};S.sq={};S.cat={online:false,pq:[],last:0};S.acct="cf";save()}
 if(PROD&&S.session&&S.session.offline&&!S.auth){S.session=null;save()} /* offline password is kept in memory only → after a restart sign in again (works offline too) */
-const idEmail=id=>{id=String(id||"").trim().toLowerCase().replace(/\s/g,"");if(id.includes("@"))return id;if(/^01\d{9}$/.test(id))return id+"@"+DOM_C;return id+"@"+DOM_S};
-const AERR={EMAIL_EXISTS:"الحساب ده متسجل قبل كده",EMAIL_NOT_FOUND:"الحساب ده مش موجود",INVALID_PASSWORD:"كلمة السر غلط",INVALID_LOGIN_CREDENTIALS:"البيانات أو كلمة السر غلط",USER_DISABLED:"الحساب ده موقوف",TOO_MANY_ATTEMPTS_TRY_LATER:"محاولات كتير غلط – استنى شوية وجرّب تاني",WEAK_PASSWORD:"كلمة السر ضعيفة – 6 حروف على الأقل",INVALID_EMAIL:"اسم المستخدم مش صحيح",MISSING_PASSWORD:"اكتب كلمة السر",OPERATION_NOT_ALLOWED:"الدخول بكلمة السر مش مفعّل في Firebase (Authentication → Email/Password)",CONFIGURATION_NOT_FOUND:"Firebase Authentication مش متفعّل في المشروع",PERMISSION_DENIED:"مش مسموح بالعملية دي (راجع قواعد Firestore)",API_KEY_INVALID:"مفتاح Firebase (apiKey) غلط في config.js"};
+if(!S.sq)S.sq={};
+const AERR={INVALID_LOGIN_CREDENTIALS:"البيانات أو كلمة السر غلط",INVALID_PASSWORD:"كلمة السر غلط",TOO_MANY_ATTEMPTS_TRY_LATER:"محاولات كتير غلط – استنى ربع ساعة وجرّب تاني",WEAK_PASSWORD:"كلمة السر ضعيفة – 6 حروف على الأقل",MISSING_PASSWORD:"اكتب كلمة السر",
+  PHONE_EXISTS:"رقم الموبايل ده متسجل قبل كده – ادخل بيه من تسجيل الدخول",EMAIL_EXISTS:"الإيميل ده متسجل قبل كده",USERNAME_EXISTS:"اسم المستخدم ده موجود – اختار اسم تاني",OWNER_EXISTS:"حساب المالك اتعمل قبل كده",
+  INVALID_PHONE:"رقم الموبايل لازم يكون 11 رقم ويبدأ بـ 010 أو 011 أو 012 أو 015",INVALID_EMAIL:"الإيميل مش صحيح",INVALID_NAME:"اكتب الاسم",INVALID_INPUT:"راجع البيانات",
+  USE_GOOGLE:"الحساب ده متسجل بجوجل – اضغط \"المتابعة بحساب جوجل\"",WRONG_ACCOUNT:"الحساب اللي اخترته مش هو الحساب ده",INVALID_IDP_RESPONSE:"الدخول بجوجل مكملش – جرّب تاني",
+  SESSION_EXPIRED:"انتهت الجلسة – سجّل دخولك تاني",SIGN_IN_REQUIRED:"سجّل دخولك الأول",PERMISSION_DENIED:"مش مسموح لصلاحيتك",FAILED_PRECONDITION:"حالة الطلب اتغيرت – اتحدثت",
+  UNKNOWN_KEY:"مفتاح الدخول ده مش متسجل – ادخل بكلمة السر",CHALLENGE_EXPIRED:"الوقت خلص – جرّب تاني",INVALID_IMAGE:"الصورة مش مقبولة",NOT_FOUND:"مش موجود"};
 const isNet=e=>e&&(e.name==="AbortError"||e instanceof TypeError);
-const aErr=e=>{if(isNet(e))return"📴 مفيش إنترنت – جرّب تاني";const m=String(e&&e.message||"");const c=m.split(/[ :]/)[0];return AERR[c]||(m.includes("API key")?AERR.API_KEY_INVALID:"حصل خطأ: "+m)};
-const credHash=(email,p)=>sha256("bm2:"+email+":"+p);
-async function authCall(m,body){
-  const r=await fetchT(`https://identitytoolkit.googleapis.com/v1/accounts:${m}?key=${encodeURIComponent(CFG.apiKey)}`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
-  const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error&&j.error.message||"HTTP "+r.status);return j}
-function setAuth(j){S.auth={uid:j.localId||j.user_id,idToken:j.idToken||j.id_token,refreshToken:j.refreshToken||j.refresh_token,exp:Date.now()+(+(j.expiresIn||j.expires_in)||3600)*1000};save()}
-async function token(){
-  if(!S.auth||!S.auth.refreshToken)return null;
-  if(Date.now()<S.auth.exp-120e3)return S.auth.idToken;
-  const r=await fetchT(`https://securetoken.googleapis.com/v1/token?key=${encodeURIComponent(CFG.apiKey)}`,{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},body:"grant_type=refresh_token&refresh_token="+encodeURIComponent(S.auth.refreshToken)});
+const aErr=e=>{if(isNet(e))return"📴 مفيش إنترنت – جرّب تاني";const m=String(e&&e.message||"");return AERR[m]||"حصل خطأ: "+m};
+const errIs=(e,...k)=>k.some(x=>String(e&&e.message||"").includes(x));
+const credHash=(id,p)=>sha256("bm3:"+id+":"+p);
+/* one call to the server. Throws Error(<error code>) on refusal, TypeError/AbortError when offline */
+async function api(method,path,body,timeout){
+  const h={};if(body!==undefined)h["Content-Type"]="application/json";
+  if(S.auth&&S.auth.token)h.Authorization="Bearer "+S.auth.token;
+  const r=await fetchT(API+path,{method,headers:h,body:body!==undefined?JSON.stringify(body):undefined,timeout:timeout||15000});
   const j=await r.json().catch(()=>({}));
-  if(!r.ok){if(r.status===400){S.auth=null;save()}throw new Error(j.error&&j.error.message||"HTTP "+r.status)}
-  setAuth(j);return S.auth.idToken}
-const FS_BASE=()=>`projects/${CFG.projectId}/databases/(default)/documents`;
-async function fsPost(op,body,timeout){const t=await token();const r=await fetchT(`https://firestore.googleapis.com/v1/${FS_BASE()}:${op}?key=${encodeURIComponent(CFG.apiKey)}`,{timeout,method:"POST",headers:Object.assign({"Content-Type":"application/json"},t?{Authorization:"Bearer "+t}:{}),body:JSON.stringify(body)});if(!r.ok)throw await fsErr(r);return r.json()}
-const dbCommitRaw=(writes,timeout)=>fsPost("commit",{writes},timeout);
-/* create several docs at once (all or nothing), each only if it doesn't exist yet */
-const dbCommit=writes=>dbCommitRaw(writes.map(([path,o])=>({update:Object.assign({name:FS_BASE()+"/"+path},toF(o)),currentDocument:{exists:false}})));
-async function dbQuery(col,field,val){const j=await fsPost("runQuery",{structuredQuery:{from:[{collectionId:col}],where:{fieldFilter:{field:{fieldPath:field},op:"EQUAL",value:{stringValue:val}}}}});return j.filter(x=>x.document).map(x=>withId(x.document))}
+  if(!r.ok){if(r.status===401&&S.auth){S.auth=null;save()}throw new Error(j.error||"HTTP "+r.status)}
+  return j}
+function setAuth(j){S.auth={uid:j.user.uid,token:j.token};save()}
 function profOf(uid,d){if(!d)return null;if(d.role==="customer")return{type:"cust",uid,phone:d.phone,name:d.name};if(STAFF_ROLES.includes(d.role))return{type:"staff",uid,u:d.u||"",name:d.name,role:d.role};return null}
-/* put a Firestore user doc into the local lists (customers / staff) */
+/* put a server user into the local lists (customers / staff) */
 function applyUser(uid,d){
-  if(d.role==="customer"){const o={uid,phone:d.phone,name:d.name,addr:d.addr||[],pts:d.pts||0,since:d.since||Date.now(),email:d.email||""};
+  if(!STAFF_ROLES.includes(d.role)&&d.role!=="customer"){S.customers=S.customers.filter(c=>c.uid!==uid);S.users=S.users.filter(u=>u.uid!==uid);return null}
+  if(d.role==="customer"){const o={uid,phone:d.phone,name:d.name,addr:d.addr||[],pts:d.pts||0,since:d.since||Date.now(),email:d.email||"",google:!!d.google};
     const l=S.customers.find(c=>c.uid===uid||c.phone===o.phone);if(l&&l.dirty)return l;if(l)return Object.assign(l,o);S.customers.push(o);return o}
-  if(STAFF_ROLES.includes(d.role)){const o={uid,u:d.u||"",name:d.name,role:d.role,phone:d.phone||""};
-    const l=S.users.find(x=>x.uid===uid);if(l)return Object.assign(l,o);S.users.push(o);return o}
-}
+  const o={uid,u:d.u||"",name:d.name,role:d.role,phone:d.phone||""};
+  S.customers=S.customers.filter(c=>c.uid!==uid);
+  const l=S.users.find(x=>x.uid===uid);if(l)return Object.assign(l,o);S.users.push(o);return o}
 async function pushDirtyProd(){
   for(const c of S.customers.filter(x=>x.dirty&&x.uid)){
-    const mine=S.session&&S.session.uid===c.uid;
-    if(mine)await dbPut("users",c.uid,{name:c.name,addr:c.addr||[]},true);delete c.dirty}
-  for(const u of S.users.filter(x=>x.dirty&&x.uid)){await dbPut("users",u.uid,{name:u.name,role:u.role},true);delete u.dirty}
+    if(S.session&&S.session.uid===c.uid)await api("PATCH","/me",{name:c.name,addr:c.addr||[]});delete c.dirty}
+  for(const u of S.users.filter(x=>x.dirty&&x.uid)){
+    try{await api("PATCH","/users/"+u.uid,{name:u.name,role:u.role})}catch(e){if(isNet(e))throw e}delete u.dirty}
 }
-/* ---------- ONLINE ORDERS (Firestore "orders") ----------
+/* ---------- ONLINE ORDERS ----------
    Customers create orders; staff see all orders and move them along.
-   Loyalty points are only added by staff, when an order is delivered. */
-const ordDoc=o=>({uid:o.uid,phone:o.phone,name:o.name,addr:o.addr||"",type:o.type,pay:o.pay,items:JSON.stringify(o.items),sub:o.sub,fee:o.fee||0,disc:o.disc||0,coupon:o.coupon||"",total:o.total,st:0,note:o.note||"",t:o.t,bonus:o.bonus||0});
-const ordFrom=d=>{let items=[];try{items=JSON.parse(d.items)}catch(e){}return Object.assign({},d,{id:d._id,items,coupon:d.coupon||null,ptsGiven:!!d.ptsGiven})};
-const ordPts=o=>Math.floor(o.total/10)+(o.bonus||0);
+   Loyalty points are added by the server when staff mark an order delivered. */
+const ordDoc=o=>({id:o.id,name:o.name,addr:o.addr||"",type:o.type,pay:o.pay,items:JSON.stringify(o.items),sub:o.sub,fee:o.fee||0,disc:o.disc||0,coupon:o.coupon||"",total:o.total,note:o.note||"",t:o.t,bonus:o.bonus||0,payRef:o.payRef||""});
+const ordFrom=d=>{let items=[];try{items=JSON.parse(d.items)}catch(e){}return Object.assign({},d,{items,coupon:d.coupon||null,ptsGiven:!!d.ptsGiven})};
+const ordPts=o=>Math.min(1100,Math.floor(o.total/10)+(o.bonus||0));
 async function pushOrdersProd(){
   let lost=0;
-  for(const o of S.orders.filter(x=>x.pending||x.dirty)){
+  for(const o of S.orders.filter(x=>x.pending||x.dirty||x.payPend||x.paidPend)){
     try{
-      if(o.pending){
-        try{await dbCommitRaw([{update:Object.assign({name:FS_BASE()+"/orders/"+o.id},toF(ordDoc(o))),currentDocument:{exists:false},updateTransforms:[{fieldPath:"u",setToServerValue:"REQUEST_TIME"}]}])}
-        catch(e){if(!errIs(e,"ALREADY_EXISTS","FAILED_PRECONDITION"))throw e} /* an earlier try went through */
-        delete o.pending}
+      if(o.pending){const j=await api("POST","/orders",ordDoc(o));if(j.u)o.u=j.u;delete o.pending;delete o.payPend}
+      if(o.payPend){await api("PATCH","/orders/"+encodeURIComponent(o.id),{payRef:o.payRef||""});delete o.payPend}
+      if(o.paidPend){await api("PATCH","/orders/"+encodeURIComponent(o.id),{paid:!!o.paid});delete o.paidPend}
       if(o.dirty){
-        if(isStaff()&&o.st===3&&!o.ptsGiven&&o.uid){
-          await dbCommitRaw([{update:Object.assign({name:FS_BASE()+"/orders/"+o.id},toF({st:3,ptsGiven:true})),updateMask:{fieldPaths:["st","ptsGiven"]},currentDocument:{exists:true}},
-            {transform:{document:FS_BASE()+"/users/"+o.uid,fieldTransforms:[{fieldPath:"pts",increment:{integerValue:String(ordPts(o))}}]}}]);
-          o.ptsGiven=true;const c=S.customers.find(x=>x.uid===o.uid);if(c)c.pts+=ordPts(o);
-        }else await dbPut("orders",o.id,{st:o.st},true);
+        const j=await api("PATCH","/orders/"+encodeURIComponent(o.id),{st:o.st});
+        if(j.order&&j.order.ptsGiven&&!o.ptsGiven&&o.uid){const c=S.customers.find(x=>x.uid===o.uid);if(c)c.pts+=ordPts(o)}
+        if(j.order)Object.assign(o,ordFrom(j.order));
         delete o.dirty}
-    }catch(e){if(isNet(e))throw e;delete o.pending;delete o.dirty;lost++} /* refused by the server → server copy wins */
+    }catch(e){if(isNet(e))throw e;delete o.pending;delete o.dirty;delete o.payPend;delete o.paidPend;lost++} /* refused by the server → server copy wins */
   }
-  if(lost)toast("⚠️ حالة الطلب اتغيرت من المحل – اتحدثت");
+  if(lost){S.sq.o=0;toast("⚠️ حالة الطلب اتغيرت من المحل – اتحدثت")}
 }
-async function syncOrdersProd(){
-  await pushOrdersProd();
-  const docs=isStaff()?await dbList("orders"):await dbQuery("orders","uid",S.session.uid);
-  const local=S.orders.filter(o=>o.pending||o.dirty);
-  S.orders=docs.map(ordFrom).filter(o=>!local.some(l=>l.id===o.id)).concat(local).sort((a,b)=>a.t-b.t);
-}
-/* ---------- SHARED CATALOG, STOCK & INVOICES (Firestore "catalog", "costs", "stock", "sales") ----------
-   catalog/meta  {v0,v1,v2}: version of each chunk; a phone downloads a chunk again only when its version went up
-   catalog/cK    one field per product, pID = the product as JSON (no buying price, no stock)
-   costs/cK      pID = buying price (staff only)
-   stock/cK      pID = quantity; sales, deliveries and returns use "increment", so two phones never overwrite each other
-   sales/{id}    one doc per invoice (cashier sale or delivered online order); u = server time of the last change
-   Products go to chunk (id % 3). The owner uploads the built-in catalog once from Settings. */
-const NCH=3,chOf=id=>Math.abs(+id)%NCH,pk=id=>"p"+id;
-const catDoc=p=>JSON.stringify({bc:p.bc,n:p.n,c:p.c,p:p.p,offer:p.offer||null,e:p.e,kg:!!p.kg,min:p.min||0,iv:p.iv||0,h:p.h||[]});
-const fVal=v=>Number.isInteger(v)?{integerValue:String(v)}:{doubleValue:v};
+/* ---------- SHARED CATALOG, STOCK & INVOICES ----------
+   The server keeps each product (no buying price for customers), its stock and every invoice.
+   Sales and returns change stock on the server, so two phones never overwrite each other.
+   The owner uploads the built-in catalog once from Settings. */
+const catDoc=p=>({bc:p.bc,n:p.n,c:p.c,p:p.p,offer:p.offer||null,e:p.e,kg:!!p.kg,min:p.min||0,iv:p.iv||0,h:p.h||[]});
 const canCost=()=>isStaff()&&["owner","manager","inventory","accountant"].includes(S.session.role);
 const canAllSales=()=>isStaff()&&["owner","manager","accountant"].includes(S.session.role);
 const CATON=()=>PROD&&S.cat.online;
 const newInvId=()=>"F"+Date.now().toString(36).toUpperCase()+Math.floor(Math.random()*1296).toString(36).toUpperCase().padStart(2,"0");
 const mineSale=s=>!s.by||!S.session||s.by===S.session.uid;
 let catBusy=false;
-if(!S.cat)S.cat={v:[0,0,0],last:0,online:false,pq:[],salesU:0};
+if(!S.cat)S.cat={online:false,pq:[],last:0};
+if(!S.cat.pq)S.cat.pq=[];
 /* the demo invoices that came with the app are not real sales */
 if(PROD&&!S.cat.clean){S.sales=S.sales.filter(s=>s.by||s.online||!["أحمد سمير","منى خالد"].includes(s.cashier));S.cat.clean=1;save()}
 /* stock change from this phone's invoices that the server doesn't have yet */
 function pendDelta(){const d={};S.sales.forEach(s=>{const sg=(s.pend?-1:0)+(s.retPend?1:0);if(sg)s.items.forEach(i=>{d[i.id]=r2((d[i.id]||0)+sg*i.q)})});return d}
-const stockIncs=(items,sign)=>{const by={};items.forEach(i=>{const k=chOf(i.id);(by[k]=by[k]||[]).push({fieldPath:pk(i.id),increment:fVal(r2(sign*i.q))})});
-  return Object.keys(by).map(k=>({transform:{document:FS_BASE()+"/stock/c"+k,fieldTransforms:by[k]}}))};
-const saleDoc=s=>({no:s.no||0,t:s.t,by:s.by,cashier:s.cashier||"",items:JSON.stringify(s.items),sub:s.sub,disc:s.disc||0,total:s.total,pay:s.pay,cashPart:s.cashPart,given:s.given,online:s.online||null,ret:!!s.ret});
-const saleFrom=d=>{let items=[];try{items=JSON.parse(d.items)}catch(e){}return{id:d._id,no:d.no,t:d.t,u:d.u,by:d.by,cashier:d.cashier,items,sub:d.sub,disc:d.disc||0,total:d.total,pay:d.pay,cashPart:d.cashPart,given:d.given,online:d.online||undefined,ret:!!d.ret,synced:true}};
-const errIs=(e,...k)=>k.some(x=>String(e&&e.message||"").includes(x));
+const saleDoc=s=>({id:s.id,no:s.no||0,t:s.t,cashier:s.cashier||"",items:JSON.stringify(s.items),sub:s.sub,disc:s.disc||0,total:s.total,pay:s.pay,cashPart:s.cashPart,given:s.given,online:s.online||null});
+const saleFrom=d=>{let items=[];try{items=JSON.parse(d.items)}catch(e){}return{id:d.id,no:d.no,t:d.t,u:d.u,by:d.by,cashier:d.cashier,items,sub:d.sub,disc:d.disc||0,total:d.total,pay:d.pay,cashPart:d.cashPart,given:d.given,online:d.online||undefined,ret:!!d.ret,synced:true}};
 async function pushSalesProd(){
   if(!CATON()||!S.auth||!isStaff())return;
   let bad=0;
   for(const s of S.sales.filter(x=>x.by&&((x.pend&&x.by===S.auth.uid)||(x.retPend&&!x.pend&&(x.by===S.auth.uid||canAllSales()))))){
-    const doc=FS_BASE()+"/sales/"+s.id;
     try{
-      if(s.pend){
-        try{await dbCommitRaw([{update:Object.assign({name:doc},toF(saleDoc(s))),currentDocument:{exists:false},updateTransforms:[{fieldPath:"u",setToServerValue:"REQUEST_TIME"}]}].concat(stockIncs(s.items,-1)))}
-        catch(e){if(!errIs(e,"ALREADY_EXISTS","FAILED_PRECONDITION"))throw e} /* already there: an earlier try went through */
-        delete s.pend;s.synced=true}
-      if(s.retPend){
-        await dbCommitRaw([{update:{name:doc,fields:{ret:{booleanValue:true}}},updateMask:{fieldPaths:["ret"]},currentDocument:{exists:true},updateTransforms:[{fieldPath:"u",setToServerValue:"REQUEST_TIME"}]}].concat(stockIncs(s.items,1)));
-        delete s.retPend}
+      if(s.pend){await api("POST","/sales",saleDoc(s));delete s.pend;s.synced=true}
+      if(s.retPend){await api("POST","/sales/"+encodeURIComponent(s.id)+"/return");delete s.retPend}
     }catch(e){if(isNet(e))throw e;delete s.pend;delete s.retPend;s.syncErr=true;bad++}
   }
   if(bad)toast(`⚠️ ${bad} فاتورة اترفضت من السيرفر – فضلت على الموبايل ده بس`);
@@ -2053,89 +2032,66 @@ async function pushCatalogProd(){
   if(!CATON()||!S.auth||!can("inv"))return;
   while(S.cat.pq.length){
     const q=S.cat.pq[0],p=prod(q.id);
-    if(p){const k=chOf(p.id),f=pk(p.id),one=(col,v)=>({update:{name:FS_BASE()+"/"+col+"/c"+k,fields:{[f]:v}},updateMask:{fieldPaths:[f]}});
-      const w=[one("catalog",{stringValue:catDoc(p)}),one("costs",fVal(+p.cost||0)),{transform:{document:FS_BASE()+"/catalog/meta",fieldTransforms:[{fieldPath:"v"+k,increment:{integerValue:"1"}}]}}];
+    if(p){const b=Object.assign(catDoc(p),{cost:+p.cost||0});
       /* a stock count sets the number; this phone's unsent sales are added back because they will still subtract on the server */
-      if(q.st)w.push(one("stock",fVal(r2((+p.st||0)-(pendDelta()[p.id]||0)))));
-      try{await dbCommitRaw(w)}catch(e){if(isNet(e))throw e;toast("⚠️ تعديل "+p.n+" اترفض من السيرفر")}}
+      if(q.st)b.st=r2((+p.st||0)-(pendDelta()[p.id]||0));
+      try{await api("PUT","/catalog/"+p.id,b)}catch(e){if(isNet(e))throw e;toast("⚠️ تعديل "+p.n+" اترفض من السيرفر")}}
     S.cat.pq.shift();save();
   }
 }
-async function syncStock(){
-  if(!CATON()||!S.auth)return false;
-  await pushSalesProd();
-  const docs=await Promise.all([...Array(NCH)].map((_,k)=>dbGet("stock","c"+k)));
-  const d=pendDelta(),edit=new Set(S.cat.pq.filter(x=>x.st).map(x=>x.id));let ch=false;
-  docs.forEach(doc=>{if(doc)for(const f in doc){if(f[0]!=="p")continue;const id=+f.slice(1),p=prod(id);if(!p||edit.has(id))continue;
-    const st=r2(Math.max(0,(+doc[f]||0)+(d[id]||0)));if(st!==p.st){p.st=st;ch=true}}});
-  return ch;
-}
-async function pullSalesProd(){
-  if(!CATON()||!canAllSales())return false;
-  const since=Math.max(S.cat.salesU||0,startOf(29));let ch=false;
-  for(let page=0;page<5;page++){
-    const j=await fsPost("runQuery",{structuredQuery:{from:[{collectionId:"sales"}],where:{fieldFilter:{field:{fieldPath:"u"},op:"GREATER_THAN",value:{timestampValue:new Date(Math.max(S.cat.salesU||0,since)).toISOString()}}},orderBy:[{field:{fieldPath:"u"},direction:"ASCENDING"}],limit:300}});
-    const docs=j.filter(x=>x.document).map(x=>saleFrom(withId(x.document)));
-    docs.forEach(d=>{const i=S.sales.findIndex(s=>s.id===d.id);if(i<0)S.sales.push(d);else if(!S.sales[i].pend&&!S.sales[i].retPend)S.sales[i]=d;
-      if(d.u>(S.cat.salesU||0))S.cat.salesU=d.u;ch=true});
-    if(docs.length<300)break;
-  }
-  if(ch){const keep=startOf(59);S.sales=S.sales.filter(s=>s.t>=keep||s.pend||s.retPend).sort((a,b)=>a.t-b.t)}
-  return ch;
-}
-/* download what changed; runs at most every 2 minutes unless forced */
+/* apply one /sync answer: products, stock, orders, users, invoices, settings */
+function applySync(j){
+  let ch=false;
+  S.cat.online=!!j.catOn;OWNER_FREE=!j.ownerSet;S.shopSet=j.settings||{};
+  const edit=new Set(S.cat.pq.map(x=>x.id));
+  (j.catalog||[]).forEach(o=>{if(edit.has(o.id))return;let p=prod(o.id);if(!p){p={id:o.id,st:0,cost:0};S.products.push(p)}
+    Object.assign(p,{bc:o.bc,n:o.n,c:o.c,p:+o.p,offer:o.offer?+o.offer:null,e:o.e,kg:!!o.kg,min:+o.min||0,iv:+o.iv||0,h:Array.isArray(o.h)?o.h:[]});
+    if(o.cost!=null)p.cost=+o.cost;ch=true});
+  if(j.stock){const d=pendDelta(),se=new Set(S.cat.pq.filter(x=>x.st).map(x=>x.id));
+    j.stock.forEach(x=>{const p=prod(x.id);if(!p||se.has(x.id))return;const st=r2(Math.max(0,(+x.st||0)+(d[x.id]||0)));if(st!==p.st){p.st=st;ch=true}})}
+  if(j.orders&&j.orders.length){const local=new Set(S.orders.filter(o=>o.pending||o.dirty||o.payPend||o.paidPend).map(o=>o.id));
+    j.orders.forEach(d=>{if(local.has(d.id))return;const o=ordFrom(d),i=S.orders.findIndex(x=>x.id===d.id);if(i<0)S.orders.push(o);else S.orders[i]=o});
+    S.orders.sort((a,b)=>a.t-b.t);ch=true}
+  if(j.users&&j.users.length){j.users.forEach(d=>applyUser(d.uid,d));ch=true}
+  if(j.sales&&j.sales.length){j.sales.forEach(d0=>{const d=saleFrom(d0),i=S.sales.findIndex(s=>s.id===d.id);if(i<0)S.sales.push(d);else if(!S.sales[i].pend&&!S.sales[i].retPend)S.sales[i]=d});
+    const keep=startOf(59);S.sales=S.sales.filter(s=>s.t>=keep||s.pend||s.retPend).sort((a,b)=>a.t-b.t);ch=true}
+  const q=j.seq||0;S.sq.c=q;if(j.stock)S.sq.s=q;if(j.orders)S.sq.o=q;if(j.users)S.sq.u=q;if(j.sales)S.sq.l=q;
+  S.cat.last=Date.now();
+  return ch}
+const syncQs=()=>{const q=S.sq;return`?c=${q.c||0}&s=${q.s||0}&o=${q.o||0}&u=${q.u||0}&l=${q.l||0}`};
+/* guests: products and prices only (every 2 minutes at most unless forced). Signed-in users go through syncProd. */
 async function syncCatalog(force){
   if(!PROD||catBusy)return false;
+  if(S.session&&S.auth){await syncProd(force);return true}
   if(!force&&Date.now()-(S.cat.last||0)<12e4)return false;
   catBusy=true;let ch=false;
-  try{
-    await pushCatalogProd();
-    const m=await dbGet("catalog","meta");S.cat.last=Date.now();
-    S.cat.online=!!m;
-    if(m){
-      const edit=new Set(S.cat.pq.map(x=>x.id));
-      for(let k=0;k<NCH;k++){
-        const v=+m["v"+k]||0;if(v<=(S.cat.v[k]||0))continue;
-        const d=await dbGet("catalog","c"+k),cs=canCost()?await dbGet("costs","c"+k):null;
-        if(d)for(const f in d){if(f[0]!=="p")continue;const id=+f.slice(1);if(!id||edit.has(id))continue;
-          let o;try{o=JSON.parse(d[f])}catch(e){continue}
-          let p=prod(id);if(!p){p={id,st:0,cost:0};S.products.push(p)}
-          Object.assign(p,{bc:o.bc,n:o.n,c:o.c,p:+o.p,offer:o.offer?+o.offer:null,e:o.e,kg:!!o.kg,min:+o.min||0,iv:+o.iv||0,h:Array.isArray(o.h)?o.h:[]});
-          if(cs&&cs[f]!=null)p.cost=+cs[f]}
-        S.cat.v[k]=v;ch=true}
-      if(S.session&&S.auth){if(await syncStock())ch=true;if(await pullSalesProd())ch=true}
-    }
-  }catch(e){}
+  try{const sa=S.auth;S.auth=null;const j=await api("GET","/sync?c="+(S.sq.c||0)).finally(()=>{S.auth=sa});ch=applySync(j)}catch(e){}
   catBusy=false;save();
   if(ch&&S.session&&!$("#ovs").children.length)render();
   return ch;
 }
 async function uploadImg(p,d){
-  const iv=d?Date.now():-1,old=p.iv;p.iv=iv;
-  if(CATON()&&can("inv")){const k=chOf(p.id),f=pk(p.id),doc=FS_BASE()+"/pimg/p"+p.id;
-    try{await dbCommitRaw([d?{update:{name:doc,fields:{d:{stringValue:d},v:fVal(iv)}}}:{delete:doc},
-      {update:{name:FS_BASE()+"/catalog/c"+k,fields:{[f]:{stringValue:catDoc(p)}}},updateMask:{fieldPaths:[f]}},
-      {transform:{document:FS_BASE()+"/catalog/meta",fieldTransforms:[{fieldPath:"v"+k,increment:{integerValue:"1"}}]}}],30000)}
+  const old=p.iv;let iv=d?Date.now():-1;
+  if(CATON()&&can("inv")){
+    try{if(d)iv=(await api("PUT","/img/"+p.id,{d},30000)).iv;else await api("DELETE","/img/"+p.id)}
     catch(e){p.iv=old;save();throw e}}
+  p.iv=iv;
   if(d){idbPut(p.id,{iv,d});setImg(p.id,iv,d)}
   save()}
+async function fetchImg(id,iv){const r=await fetchT(API+"/img/"+id+"?v="+iv,{timeout:15000});if(r.status===404)return null;if(!r.ok)throw new Error("HTTP "+r.status);return r.json()}
 async function pushCatalogNow(){if(!CATON())return;try{await pushCatalogProd()}catch(e){}save()}
 async function pushSalesNow(){if(!CATON())return;try{await pushSalesProd()}catch(e){}save()}
-/* one time, by the owner: put the catalog, buying prices and current stock online */
+/* one time, by the owner: put the catalog, buying prices and current stock online (300 products per call) */
 async function uploadCatalog(){
   if(!PROD||!S.auth||!S.session||S.session.role!=="owner")return toast("🔒 المالك بس يقدر يعمل ده");
   toast("⏳ جاري رفع الكتالوج…");
   try{
-    const c=[],co=[],st=[];for(let k=0;k<NCH;k++){c.push({});co.push({});st.push({})}
-    S.products.forEach(p=>{const k=chOf(p.id),f=pk(p.id);c[k][f]={stringValue:catDoc(p)};co[k][f]=fVal(+p.cost||0);st[k][f]=fVal(r2(+p.st||0))});
-    const w=[],meta={};
-    for(let k=0;k<NCH;k++){w.push({update:{name:FS_BASE()+"/catalog/c"+k,fields:c[k]}},{update:{name:FS_BASE()+"/costs/c"+k,fields:co[k]}},{update:{name:FS_BASE()+"/stock/c"+k,fields:st[k]}});meta["v"+k]={integerValue:"1"}}
-    w.push({update:{name:FS_BASE()+"/catalog/meta",fields:meta},currentDocument:{exists:false}});
-    await dbCommitRaw(w,60000);
-    S.cat.online=true;S.cat.v=[1,1,1];S.cat.last=0;save();render();toast("✅ الكتالوج بقى أونلاين – كل الموبايلات هتاخده");
-  }catch(e){toast(errIs(e,"ALREADY_EXISTS","FAILED_PRECONDITION")?"الكتالوج متسجل أونلاين قبل كده":aErr(e));syncCatalog(true)}
+    const all=S.products.map(p=>Object.assign(catDoc(p),{id:p.id,cost:+p.cost||0,st:r2(+p.st||0)}));
+    for(let i=0;i<all.length;i+=300){await api("POST","/catalog/bulk",{items:all.slice(i,i+300)},60000);toast(`⏳ جاري رفع الكتالوج… ${Math.min(all.length,i+300)}/${all.length}`)}
+    S.cat.online=true;S.sq.c=0;S.sq.s=0;save();await syncProd(false);render();toast("✅ الكتالوج بقى أونلاين – كل الموبايلات هتاخده");
+  }catch(e){toast(aErr(e))}
 }
-const catCard=()=>!PROD?"":`<div class="card row" style="margin-top:12px"><span style="font-size:22px">📦</span><div class="sp sm"><b>الأصناف والأسعار والمخزون</b> ${S.cat.online?`<span class="tag t-green">☁️ مشتركة أونلاين</span>`:`<span class="tag t-gray">💾 على الموبايل</span>`}<div class="xs muted">${S.cat.online?"أي تعديل في سعر أو رصيد بيوصل لكل الموبايلات خلال دقيقتين":"كل موبايل شايف نسخته بس. ارفعها مرة واحدة من موبايل المالك."}</div></div>${S.cat.online?`<button class="btn sm" data-a="catsync">🔄 تحديث</button>`:S.session.role==="owner"?`<button class="btn sm pri" data-a="catup">☁️ رفع</button>`:""}</div>`;
+const catCard=()=>!PROD?"":`<div class="card row" style="margin-top:12px"><span style="font-size:22px">📦</span><div class="sp sm"><b>الأصناف والأسعار والمخزون</b> ${S.cat.online?`<span class="tag t-green">☁️ مشتركة أونلاين</span>`:`<span class="tag t-gray">💾 على الموبايل</span>`}<div class="xs muted">${S.cat.online?"أي تعديل في سعر أو رصيد بيوصل لكل الموبايلات خلال دقيقة":"كل موبايل شايف نسخته بس. ارفعها مرة واحدة من موبايل المالك."}</div></div>${S.cat.online?`<button class="btn sm" data-a="catsync">🔄 تحديث</button>`:S.session.role==="owner"?`<button class="btn sm pri" data-a="catup">☁️ رفع</button>`:""}</div>`;
 async function pushOrdersNow(){if(!PROD||!S.auth)return;try{await pushOrdersProd()}catch(e){}save();render()}
 const newOrderId=()=>"BM-"+Date.now().toString(36).slice(-5).toUpperCase()+Math.floor(Math.random()*36*36).toString(36).toUpperCase().padStart(2,"0");
 /* ---------- in-app update check (new APK on GitHub releases of the same channel) ---------- */
@@ -2171,145 +2127,105 @@ async function syncProd(manual){
   if(DB.busy)return;DB.busy=true;
   try{
     /* came in offline → sign in for real once the internet is back */
-    if(!S.auth&&memPw){const j=await authCall("signInWithPassword",{email:memPw.email,password:memPw.p,returnSecureToken:true});setAuth(j)}
+    if(!S.auth&&memPw){const j=await api("POST","/auth/login",{id:memPw.id,password:memPw.p});setAuth(j)}
     if(!S.auth){DB.status=S.session.offline?"error":"local";DB.busy=false;if(!S.session.offline)forceLogout("سجّل دخولك تاني");else if(manual)toast("📴 لسه مفيش اتصال");return}
     if(S.auth.uid!==S.session.uid){DB.busy=false;return forceLogout("سجّل دخولك تاني")}
     await pushDirtyProd();
+    await pushOrdersProd();
+    if(isStaff()){await pushSalesProd();await pushCatalogProd()}
+    const j=await api("GET","/sync"+syncQs(),undefined,30000);
+    const mine=j.me;
+    if(!mine)return DB.busy=false,forceLogout("انتهت الجلسة – سجّل دخولك تاني");
     if(isStaff()){
-      const mine=await dbGet("users",S.session.uid);
-      if(!mine||!STAFF_ROLES.includes(mine.role)){DB.busy=false;return forceLogout("الحساب ده اتشال من الموظفين")}
+      if(!STAFF_ROLES.includes(mine.role)){DB.busy=false;return forceLogout("الحساب ده اتشال من الموظفين")}
       Object.assign(S.session,{role:mine.role,name:mine.name});
-      const docs=await dbList("users");const seen=new Set(docs.map(d=>d._id));
-      docs.forEach(d=>applyUser(d._id,d));
-      S.customers=S.customers.filter(c=>c.dirty||(c.uid&&seen.has(c.uid)));S.users=S.users.filter(u=>seen.has(u.uid));
-      await syncOrdersProd();await pushSalesProd();await syncCatalog(manual);
-      if(manual)toast(`🔄 اتزامن: ${S.customers.length} عميل • ${S.users.length} موظف • ${S.orders.length} طلب`);
-    }else{
-      const d=await dbGet("users",S.session.uid);
-      if(!d){DB.busy=false;return forceLogout("الحساب ده مش موجود")}
-      applyUser(S.session.uid,d);await syncOrdersProd();await syncCatalog(manual);if(manual)toast("🔄 اتزامن");
-    }
+    }else if(mine.role!=="customer"){DB.busy=false;return forceLogout("الحساب ده مش موجود")}
+    applyUser(mine.uid,mine);
+    applySync(j);
+    if(manual)toast(isStaff()?`🔄 اتزامن: ${S.customers.length} عميل • ${S.users.length} موظف • ${S.orders.length} طلب`:"🔄 اتزامن");
     delete S.session.offline;DB.status="online";DB.last=Date.now();
+    if(!isStaff())setTimeout(restoreOffer,1500);
   }catch(e){
     DB.status="error";
     if(!isNet(e)&&!S.auth&&!(S.session&&S.session.offline)){DB.busy=false;return forceLogout("انتهت الجلسة – سجّل دخولك تاني")}
     if(manual)toast(isNet(e)?"📴 مش قادر يوصل للسيرفر – شغال على الموبايل":aErr(e));
   }
   DB.busy=false;save();
-  if(S.session&&["customers","staff","settings","profile","more","orders","order","dash","home"].includes(R.tab)&&!$("#ovs").children.length)render();
+  if(S.session&&["customers","staff","settings","profile","more","orders","order","dash","home","inv","pos"].includes(R.tab)&&!$("#ovs").children.length&&!(document.activeElement&&/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)))render();
 }
-function startSession(prof,offline,email,p){
+function startSession(prof,offline,id,p){
   const after=R.after;
-  if(email&&p){S.creds=S.creds||{};S.creds[email]={h:credHash(email,p),prof}}
+  if(id&&p){S.creds=S.creds||{};S.creds[id]={h:credHash(id,p),prof}}
   S.session=Object.assign({},prof,offline?{offline:true}:{});
   if(prof.type==="staff")R={tab:prof.role==="cashier"?"pos":"dash"};
   else{if(S.pendingPts){S.pendingBonus=Math.min(100,(S.pendingBonus||0)+S.pendingPts);S.pendingPts=0}R={tab:after||"home"}}
   hist.length=0;guest=false;closeAll();render();
   toast((offline?"📴 دخول بدون إنترنت – ":"")+`أهلاً ${String(prof.name||"").split(" ")[0]} 👋`);
-  if(!offline)syncAccounts();
+  if(!offline){S.sq.o=0;S.sq.u=0;S.sq.l=0;S.sq.s=0;syncAccounts()}
 }
-/* phone or email → the Firebase login behind it (logins/{phone|email}); anything else = staff username */
-async function resolveLogin(id){
-  id=String(id||"").trim().toLowerCase().replace(/\s/g,"");
-  const isPh=/^01\d{9}$/.test(id),isEm=id.includes("@");
-  if(!isPh&&!isEm)return{email:id+"@"+DOM_S};
-  S.loginMap=S.loginMap||{};const cached=S.loginMap[id];
-  try{const d=await dbGet("logins",id);if(d){S.loginMap[id]=d.g?"G":d.e;save();return d.g?{google:true}:{email:d.e}}}
-  catch(e){if(isNet(e)&&cached)return cached==="G"?{google:true}:{email:cached};if(isNet(e))throw e}
-  return{email:isPh?id+"@"+DOM_C:id}; /* accounts made before logins/ existed */
-}
+/* signed in on the server: j = {token, user} */
+function signedIn(j,id,p){
+  const d=j.user,prof=profOf(d.uid,d);
+  if(!prof){S.auth=null;save();return toast("الحساب ده مش مفعّل – كلّم إدارة الفرع")}
+  setAuth(j);applyUser(d.uid,d);memPw=null;
+  if(d.role==="customer"){S.loginMap=S.loginMap||{};S.loginMap[d.phone]=d.google&&!d.hasPw?"G":"P"}
+  startSession(prof,false,id,p)}
+const normId=id=>String(id||"").trim().toLowerCase().replace(/\s/g,"");
 async function doLoginProd(id,p){
-  id=String(id||"").trim();if(!id||!p)return toast("اكتب رقم الموبايل أو الإيميل وكلمة السر");
+  id=normId(id);if(!id||!p)return toast("اكتب رقم الموبايل أو الإيميل وكلمة السر");
   toast("⏳ جاري تسجيل الدخول…");
-  let rl;try{rl=await resolveLogin(id)}catch(e){return toast("📴 مفيش إنترنت – أول دخول على الموبايل ده لازم يكون أونلاين")}
-  if(rl.google)return toast("الحساب ده متسجل بجوجل – اضغط \"المتابعة بحساب جوجل\"");
-  const email=rl.email;
   let j;
-  try{j=await authCall("signInWithPassword",{email,password:p,returnSecureToken:true})}
+  try{j=await api("POST","/auth/login",{id,password:p})}
   catch(e){
-    if(isNet(e)){const c=(S.creds||{})[email];if(c&&c.h===credHash(email,p)){memPw={email,p};S.auth=null;return startSession(c.prof,true)}return toast("📴 مفيش إنترنت – أول دخول على الموبايل ده لازم يكون أونلاين")}
+    if(isNet(e)){const c=(S.creds||{})[id];if(c&&c.h===credHash(id,p)){memPw={id,p};S.auth=null;return startSession(c.prof,true)}return toast("📴 مفيش إنترنت – أول دخول على الموبايل ده لازم يكون أونلاين")}
     return toast(aErr(e));
   }
-  setAuth(j);
-  let d;
-  try{
-    d=await dbGet("users",j.localId);
-  }catch(e){S.auth=null;save();return toast(aErr(e))}
-  const prof=profOf(j.localId,d);
-  if(!prof){S.auth=null;save();return toast("الحساب ده مش مفعّل – كلّم إدارة الفرع")}
-  applyUser(j.localId,d);memPw=null;
-  startSession(prof,false,email,p);
+  signedIn(j,id,p);
 }
 async function registerProd(){
   const v=id=>{const e=$("#"+id);return e?e.value.trim():""};
   const n=v("l_name"),ph=v("l_user").replace(/\s/g,""),ad=v("l_addr"),em=v("l_email"),p=$("#l_pass").value,p2=$("#l_pass2").value;
   if(n.length<2)return toast("اكتب اسمك");
-  if(!/^01[0125]\d{8}$/.test(ph))return toast("رقم الموبايل لازم يكون 11 رقم ويبدأ بـ 010 أو 011 أو 012 أو 015");
+  if(!/^01[0125]\d{8}$/.test(ph))return toast(AERR.INVALID_PHONE);
   if(em&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(em))return toast("الإيميل مش صحيح");
   if(p.length<6)return toast("كلمة السر 6 حروف أو أرقام على الأقل");
   if(p!==p2)return toast("تأكيد كلمة السر مش زي كلمة السر");
   toast("⏳ جاري إنشاء الحساب…");
-  const eml=em.toLowerCase();
-  try{
-    const[a,b]=await Promise.all([dbGet("logins",ph),eml?dbGet("logins",eml):null]);
-    if(a)return toast("رقم الموبايل ده متسجل قبل كده – ادخل بيه من تسجيل الدخول");
-    if(b)return toast("الإيميل ده متسجل قبل كده");
-  }catch(e){return toast(aErr(e))}
-  const email="c"+Date.now().toString(36)+Math.random().toString(36).slice(2,10)+"@"+DOM_C; /* hidden login id */
-  let j;
-  try{j=await authCall("signUp",{email,password:p,returnSecureToken:true});setAuth(j)}catch(e){return toast(aErr(e))}
-  const doc={role:"customer",name:n,phone:ph,addr:ad?[ad]:[],pts:50,since:Date.now()};if(eml)doc.email=eml;
-  try{await createCustomer(j.localId,doc,{e:email})}
-  catch(e){authCall("delete",{idToken:j.idToken}).catch(()=>{});S.auth=null;save();return toast(String(e.message).match(/PERMISSION|PRECONDITION|EXISTS/)?"رقم الموبايل أو الإيميل متسجل قبل كده":aErr(e))}
-  S.loginMap=S.loginMap||{};S.loginMap[ph]=email;if(eml)S.loginMap[eml]=email;
-  applyUser(j.localId,doc);loginMode="login";
-  startSession(profOf(j.localId,doc),false,email,p);setTimeout(()=>toast("🎉 أهلاً بيك! هدية 50 نقطة"),1300);
+  let j;try{j=await api("POST","/auth/register",{name:n,phone:ph,email:em.toLowerCase(),addr:ad,password:p})}catch(e){return toast(aErr(e))}
+  loginMode="login";signedIn(j,ph,p);setTimeout(()=>toast("🎉 أهلاً بيك! هدية 50 نقطة"),1300);
+  setTimeout(passkeyOffer,4000);
 }
-/* profile + login lookups in one all-or-nothing write (fails if the phone/email is taken) */
-function createCustomer(uid,doc,lk){
-  const w=[["users/"+uid,doc],["logins/"+doc.phone,Object.assign({uid},lk)]];
-  if(doc.email)w.push(["logins/"+doc.email,Object.assign({uid},lk)]);
-  return dbCommit(w);
-}
-/* ---------- Google sign-in (native Android account picker → Firebase signInWithIdp) ---------- */
+/* ---------- Google sign-in (native Android account picker → server checks the Google token) ---------- */
 const canGoogle=()=>PROD&&!!CFG.googleClientId&&!!(window.BMNative&&window.BMNative.googleSignIn);
 function googleStart(){if(!canGoogle())return toast("الدخول بجوجل مش متاح على الجهاز ده");toast("⏳ جاري فتح حسابات جوجل…");try{window.BMNative.googleSignIn(CFG.googleClientId)}catch(e){toast("حصل خطأ في الدخول بجوجل")}}
 window.bmGoogle=async(tok,err)=>{
   if(err){delAfterGoogle=false;if(err!=="cancel")toast(err==="noaccount"?"مفيش حساب جوجل على الجهاز – ضيف حساب من الإعدادات":"الدخول بجوجل مكملش: "+err);return}
+  if(delAfterGoogle){delAfterGoogle=false;const c=me();if(c){try{return await delAcctProd(c,{idToken:tok})}catch(e){return toast(aErr(e))}}}
   toast("⏳ جاري تسجيل الدخول…");
   try{
-    const j=await authCall("signInWithIdp",{postBody:"id_token="+encodeURIComponent(tok)+"&providerId=google.com",requestUri:"http://localhost",returnSecureToken:true,returnIdpCredential:true});
-    setAuth(j);
-    if(delAfterGoogle){delAfterGoogle=false;const c=me();if(c){try{return await delAcctProd(c)}catch(e){return toast(aErr(e))}}}
-    const d=await dbGet("users",j.localId);
-    if(d){const prof=profOf(j.localId,d);if(!prof){S.auth=null;save();return toast("الحساب ده مش مفعّل")}applyUser(j.localId,d);return startSession(prof,false)}
-    googleProfile(j);
-  }catch(e){S.auth=null;save();toast(aErr(e))}
+    const j=await api("POST","/auth/google",{idToken:tok});
+    if(j.need==="profile")return googleProfile(tok,j);
+    signedIn(j);
+  }catch(e){toast(aErr(e))}
 };
-function googleProfile(j){
-  const gm=String(j.email||"").toLowerCase();
+function googleProfile(tok,g){
   const s=sheet(`<h2>👋 أهلاً بيك</h2><p class="sm muted">خطوة واحدة كمان: محتاجين رقم موبايلك عشان التوصيل والتواصل معاك.</p><div class="col">
-   <div><label class="lbl">الاسم</label><input id="g_n" value="${esc(j.displayName||j.fullName||"")}"></div>
+   <div><label class="lbl">الاسم</label><input id="g_n" value="${esc(g.name||"")}"></div>
    <div><label class="lbl">رقم الموبايل</label><input id="g_ph" class="ltr" style="text-align:right" inputmode="tel" placeholder="01xxxxxxxxx"></div>
    <div><label class="lbl">العنوان (للتوصيل)</label><input id="g_ad" placeholder="المنطقة – الشارع – رقم العمارة والدور"></div>
-   <div class="xs muted ltr" style="text-align:right">${esc(gm)}</div>
+   <div class="xs muted ltr" style="text-align:right">${esc(g.email||"")}</div>
    <button class="btn pri blk" id="gok">إنشاء الحساب</button></div>`);
-  s.addEventListener("click",e=>{if(e.target===s&&!S.session){S.auth=null;save()}});
   s.querySelector("#gok").onclick=async()=>{
     const n=s.querySelector("#g_n").value.trim(),ph=s.querySelector("#g_ph").value.trim().replace(/\s/g,""),ad=s.querySelector("#g_ad").value.trim();
-    if(n.length<2)return toast("اكتب اسمك");if(!/^01[0125]\d{8}$/.test(ph))return toast("رقم الموبايل لازم يكون 11 رقم ويبدأ بـ 010 أو 011 أو 012 أو 015");
+    if(n.length<2)return toast("اكتب اسمك");if(!/^01[0125]\d{8}$/.test(ph))return toast(AERR.INVALID_PHONE);
     toast("⏳ جاري إنشاء الحساب…");
     try{
-      const[a,b]=await Promise.all([dbGet("logins",ph),gm?dbGet("logins",gm):null]);
-      if(a)return toast("رقم الموبايل ده متسجل بحساب تاني – ادخل بيه بكلمة السر");
-      const doc={role:"customer",name:n,phone:ph,addr:ad?[ad]:[],pts:50,since:Date.now()};if(gm&&!b)doc.email=gm;
-      await createCustomer(j.localId,doc,{g:true});
-      S.loginMap=S.loginMap||{};S.loginMap[ph]="G";
-      applyUser(j.localId,doc);closeAll();startSession(profOf(j.localId,doc),false);setTimeout(()=>toast("🎉 أهلاً بيك! هدية 50 نقطة"),1300);
-    }catch(e){toast(String(e.message).match(/PERMISSION|PRECONDITION|EXISTS/)?"رقم الموبايل ده متسجل قبل كده":aErr(e))}
+      const j=await api("POST","/auth/google",{idToken:tok,profile:{name:n,phone:ph,addr:ad}});
+      closeAll();signedIn(j);setTimeout(()=>toast("🎉 أهلاً بيك! هدية 50 نقطة"),1300);setTimeout(passkeyOffer,4000);
+    }catch(e){toast(errIs(e,"PHONE_EXISTS")?"رقم الموبايل ده متسجل بحساب تاني – ادخل بيه بكلمة السر":aErr(e))}
   };
 }
-async function checkOwner(){try{const d=await dbGet("meta","owner");const was=OWNER_FREE;OWNER_FREE=!d;if(was!==OWNER_FREE&&!S.session)render()}catch(e){}}
+async function checkOwner(){try{const d=await api("GET","/auth/owner");const was=OWNER_FREE;OWNER_FREE=!!d.free;if(was!==OWNER_FREE&&!S.session)render()}catch(e){}}
 function ownerSetup(){
   const s=sheet(`<h2>👑 حساب المالك</h2><p class="sm muted">ده بيتعمل مرة واحدة بس. بعد كده الزرار ده بيختفي، والمالك بيضيف الموظفين من "الموظفين".</p><div class="col">
    <div><label class="lbl">الاسم</label><input id="o_n" placeholder="مثلاً: أ. دياب"></div>
@@ -2322,13 +2238,9 @@ function ownerSetup(){
     const g=id=>s.querySelector(id).value.trim();const n=g("#o_n"),u=g("#o_u").toLowerCase(),ph=g("#o_ph"),p=s.querySelector("#o_p").value;
     if(n.length<2)return toast("اكتب الاسم");if(!/^[a-z][a-z0-9._-]{2,19}$/.test(u))return toast("اسم المستخدم: حروف إنجليزي صغيرة وأرقام (3 حروف على الأقل)");
     if(ph&&!/^01[0125]\d{8}$/.test(ph))return toast("رقم الموبايل مش صحيح");if(p.length<8)return toast("كلمة سر المالك 8 حروف على الأقل");if(p!==s.querySelector("#o_p2").value)return toast("تأكيد كلمة السر مش زيها");
-    toast("⏳ جاري الإنشاء…");const email=idEmail(u);
-    try{
-      let j;try{j=await authCall("signUp",{email,password:p,returnSecureToken:true})}catch(e){if(e.message!=="EMAIL_EXISTS")throw e;j=await authCall("signInWithPassword",{email,password:p,returnSecureToken:true})}
-      setAuth(j);const doc={role:"owner",name:n,u,phone:ph,since:Date.now()};
-      await dbCommit([["users/"+j.localId,doc],["meta/owner",{uid:j.localId,at:Date.now()}]]);
-      OWNER_FREE=false;applyUser(j.localId,doc);startSession(profOf(j.localId,doc),false,email,p);
-    }catch(e){S.auth=null;save();toast(String(e.message).includes("FAILED_PRECONDITION")?"حساب المالك اتعمل قبل كده":aErr(e));checkOwner()}
+    toast("⏳ جاري الإنشاء…");
+    try{const j=await api("POST","/auth/owner",{name:n,u,phone:ph,password:p});OWNER_FREE=false;signedIn(j,u,p)}
+    catch(e){toast(aErr(e));checkOwner()}
   };
 }
 function newStaffProd(){
@@ -2338,17 +2250,74 @@ function newStaffProd(){
     if(n.length<2)return toast("اكتب اسم الموظف");if(!/^[a-z][a-z0-9._-]{2,19}$/.test(u))return toast("اسم المستخدم: حروف إنجليزي صغيرة وأرقام (3 حروف على الأقل)");
     if(ph&&!/^01[0125]\d{8}$/.test(ph))return toast("رقم الموبايل مش صحيح");if(p.length<6)return toast("كلمة السر 6 حروف على الأقل");
     toast("⏳ جاري الإضافة…");
-    try{const j=await authCall("signUp",{email:idEmail(u),password:p,returnSecureToken:true});const doc={role:r,name:n,u,phone:ph,since:Date.now()};
-      await dbPut("users",j.localId,doc);applyUser(j.localId,doc);closeSheet();render();toast(`✓ اتضاف – يدخل بـ ${u}`)}
-    catch(e){toast(e.message==="EMAIL_EXISTS"?"اسم المستخدم ده موجود – اختار اسم تاني":aErr(e))}
+    try{const j=await api("POST","/users",{name:n,u,phone:ph,password:p,role:r});applyUser(j.user.uid,j.user);closeSheet();render();toast(`✓ اتضاف – يدخل بـ ${u}`)}
+    catch(e){toast(aErr(e))}
   };
 }
 function delStaff(uid){
   const u=S.users.find(x=>x.uid===uid);if(!u)return;
   const s=sheet(`<h2>حذف ${esc(u.name)}؟</h2><p class="sm muted">مش هيقدر يدخل البرنامج تاني. لو حبيت ترجّعه اعمله حساب جديد باسم مستخدم مختلف.</p><button class="btn red blk" id="dok">حذف الموظف</button>`);
-  s.querySelector("#dok").onclick=async()=>{try{await dbDel("users",uid);S.users=S.users.filter(x=>x.uid!==uid);closeSheet();render();toast("✓ اتحذف")}catch(e){toast(aErr(e))}};
+  s.querySelector("#dok").onclick=async()=>{try{await api("DELETE","/users/"+uid);S.users=S.users.filter(x=>x.uid!==uid);closeSheet();render();toast("✓ اتحذف")}catch(e){toast(aErr(e))}};
 }
-const dbCard=()=>`<div class="card row" style="margin-bottom:10px"><span style="font-size:22px">🗄️</span><div class="sp sm"><b>قاعدة بيانات الحسابات</b> ${dbBadge()}<div class="xs muted">${!DB.on?"الحسابات محفوظة على الجهاز ده بس":S.session&&S.session.offline?"شغال بدون إنترنت – هيتزامن لما النت يرجع":DB.last?"آخر مزامنة "+tm(DB.last):PROD?"Firebase – حسابات حقيقية":"Firebase Firestore"}</div></div>${DB.on?`<button class="btn sm" data-a="dbsync">🔄 تحديث</button>`:""}</div>`;
+/* ---------- passkeys (sign in with fingerprint / face / screen lock) + Google Play "Restore Credentials" ----------
+   The phone's Credential Manager makes a key pair; the server keeps the public key and checks each sign-in.
+   A restore key is made quietly after sign-in; on a new phone (restored from backup) the app signs back in by itself. */
+const NAT=()=>window.BMNative||{};
+const credInfo=()=>{try{return JSON.parse(NAT().credInfo?NAT().credInfo():"{}")}catch(e){return{}}};
+const canPasskey=()=>PROD&&!!NAT().passkeyCreate&&!!credInfo().passkey;
+const credWait={};
+window.bmCred=(kind,ok,data)=>{const w=credWait[kind];if(w){delete credWait[kind];(ok?w.res:w.rej)(ok?data:new Error(data||"error"))}};
+const credCall=(kind,fn)=>new Promise((res,rej)=>{credWait[kind]={res,rej};try{fn()}catch(e){delete credWait[kind];rej(e)}});
+async function passkeyAdd(){
+  if(!canPasskey())return toast("الدخول بالبصمة مش متاح على الموبايل ده");
+  try{
+    const opt=await api("POST","/auth/passkey/create-options",{kind:"passkey"});
+    const resp=await credCall("pkc",()=>NAT().passkeyCreate(JSON.stringify(opt)));
+    await api("POST","/auth/passkey/create",{kind:"passkey",response:resp});
+    S.pkDone=S.session&&S.session.uid;save();toast("✅ تقدر تدخل بالبصمة من المرة الجاية");render();
+  }catch(e){if(e.message!=="cancel")toast(errIs(e,"Excluded","excluded")?"البصمة متفعّلة قبل كده على الموبايل ده":aErr(e))}
+}
+async function passkeyLogin(){
+  if(!canPasskey())return toast("الدخول بالبصمة مش متاح على الموبايل ده");
+  try{
+    const opt=await api("POST","/auth/passkey/get-options",{kind:"passkey"});
+    const resp=await credCall("pkg",()=>NAT().passkeyGet(JSON.stringify(opt)));
+    toast("⏳ جاري تسجيل الدخول…");
+    signedIn(await api("POST","/auth/passkey/get",{kind:"passkey",response:resp}));
+  }catch(e){if(e.message==="none")toast("مفيش بصمة متسجلة للتطبيق على الموبايل ده – ادخل بكلمة السر وفعّلها من حسابك");else if(e.message!=="cancel")toast(aErr(e))}
+}
+/* after the first sign-up / sign-in: offer the fingerprint sign-in once */
+function passkeyOffer(){
+  if(!canPasskey()||!S.session||isStaff()||S.pkAsked===S.session.uid)return;
+  S.pkAsked=S.session.uid;save();
+  const s=sheet(`<div class="empty" style="padding:14px 0"><div>🔐</div><h2>ادخل بالبصمة من غير كلمة سر</h2><p class="muted">فعّل الدخول بالبصمة أو قفل الشاشة، وتقدر تدخل بلمسة واحدة المرة الجاية.</p><button class="btn pri blk" id="pkyes">تفعيل</button><button class="btn blk" style="margin-top:8px" id="pkno">بعدين</button></div>`);
+  s.querySelector("#pkyes").onclick=()=>{closeSheet();passkeyAdd()};s.querySelector("#pkno").onclick=closeSheet;
+}
+/* restore key: made once per account on this phone (the app remembers it in a file that is never backed up) */
+let rkBusy=false;
+async function restoreOffer(){
+  if(!PROD||rkBusy||!S.auth||!S.session||isStaff()||!NAT().restoreCreate)return;
+  const ci=credInfo();if(!ci.restore||ci.rk===S.session.uid)return;
+  rkBusy=true;
+  try{
+    const opt=await api("POST","/auth/passkey/create-options",{kind:"restore"});
+    const resp=await credCall("rkc",()=>NAT().restoreCreate(JSON.stringify(opt),S.session.uid));
+    await api("POST","/auth/passkey/create",{kind:"restore",response:resp});
+  }catch(e){}
+  rkBusy=false;
+}
+/* first start on a new phone: sign back in with the restore key, if there is one */
+async function restoreLogin(){
+  if(!PROD||S.session||S.rkTried||!NAT().restoreGet||!credInfo().restore)return;
+  S.rkTried=1;save();
+  try{
+    const opt=await api("POST","/auth/passkey/get-options",{kind:"restore"});
+    const resp=await credCall("rkg",()=>NAT().restoreGet(JSON.stringify(opt)));
+    signedIn(await api("POST","/auth/passkey/get",{kind:"restore",response:resp}));
+  }catch(e){}
+}
+const pkCard=()=>!canPasskey()||isStaff()?"":`<div class="card row" style="margin-top:12px"><span style="font-size:22px">🔐</span><div class="sp sm"><b>الدخول بالبصمة</b><div class="xs muted">${S.pkDone===S.session.uid?"متفعّل على الموبايل ده":"ادخل بالبصمة أو قفل الشاشة من غير كلمة سر"}</div></div><button class="btn sm${S.pkDone===S.session.uid?"":" pri"}" data-a="pkadd">${S.pkDone===S.session.uid?"إضافة تاني":"تفعيل"}</button></div>`;
+const dbCard=()=>`<div class="card row" style="margin-bottom:10px"><span style="font-size:22px">🗄️</span><div class="sp sm"><b>قاعدة بيانات الحسابات</b> ${dbBadge()}<div class="xs muted">${!DB.on?"الحسابات محفوظة على الجهاز ده بس":S.session&&S.session.offline?"شغال بدون إنترنت – هيتزامن لما النت يرجع":DB.last?"آخر مزامنة "+tm(DB.last):"Cloudflare – حسابات حقيقية"}</div></div>${DB.on?`<button class="btn sm" data-a="dbsync">🔄 تحديث</button>`:""}</div>`;
 const dbBadge=()=>S.session&&S.session.offline?`<span class="tag t-gold">📴 بدون إنترنت</span>`:!DB.on?`<span class="tag t-gray">💾 على الموبايل</span>`:DB.status==="online"?`<span class="tag t-green">☁️ أونلاين</span>`:DB.status==="error"?`<span class="tag t-red">📴 مفيش اتصال</span>`:`<span class="tag t-gold">⏳ جاري الاتصال</span>`;
 
 /* ================= ROUTER ================= */
@@ -2404,6 +2373,7 @@ function loginView(){
     ${reg&&PROD?`<div><label class="lbl">تأكيد كلمة السر</label><input id="l_pass2" type="password" placeholder="اكتبها تاني"></div>`:""}
     <button class="btn pri blk" data-a="${reg?"register":"login"}">${reg?"إنشاء الحساب":"دخول"}</button>
    </form>
+   ${!reg&&canPasskey()?`<button class="btn blk" data-a="pklogin" style="margin-top:10px">🔐 الدخول بالبصمة</button>`:""}
    ${canGoogle()?`<div class="row" style="margin:14px 0 10px;gap:10px"><span class="sp" style="height:1px;background:var(--line)"></span><span class="xs muted">أو</span><span class="sp" style="height:1px;background:var(--line)"></span></div>
    <button class="btn blk" data-a="google" style="display:flex;align-items:center;justify-content:center;gap:10px;background:#fff;color:#1f1f1f;border:1px solid #dadce0;box-shadow:none"><svg width="20" height="20" viewBox="0 0 48 48"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg><b>المتابعة بحساب جوجل</b></button>`:""}
    ${reg?`<p class="xs muted" style="margin:10px 0 0">التسجيل هنا للعملاء فقط. حسابات الموظفين بيعملها المدير من لوحة التحكم.</p><p class="xs muted" style="margin:6px 0 0">بإنشاء الحساب إنت موافق على <a href="${PRIVACY_URL}" style="color:var(--pri)">سياسة الخصوصية</a>.</p>`:PROD?`<p class="xs muted" style="margin:10px 0 0">الموظفين: ادخلوا باسم المستخدم اللي المدير عملهولكم.</p>${OWNER_FREE?`<button class="btn gold blk" style="margin-top:10px" data-a="ownersetup">👑 إعداد حساب المالك (أول مرة بس)</button>`:""}`:`
@@ -2526,7 +2496,7 @@ function checkoutSheet(){
   const s=sheet(`<h2>إتمام الطلب</h2><div class="col">
    <div><span class="lbl">طريقة الاستلام</span><div class="seg" id="ty"><button class="on" data-t="delivery">🛵 توصيل للبيت</button><button data-t="pickup">🏪 استلام من الفرع</button></div></div>
    <div id="ad"><span class="lbl">عنوان التوصيل</span><div class="col">${c.addr.map((a,i)=>`<button class="opt ${i?"":"on"}" data-ad="${i}">📍 <span class="sm">${esc(a)}</span></button>`).join("")}</div></div>
-   <div><span class="lbl">طريقة الدفع</span><div class="col"><button class="opt on" data-p="cash">💵 <span>كاش عند الاستلام</span></button><button class="opt" data-p="visa">💳 <span>فيزا عند الاستلام</span></button></div></div>
+   <div><span class="lbl">طريقة الدفع</span><div class="col"><button class="opt on" data-p="cash">💵 <span>كاش عند الاستلام</span></button><button class="opt" data-p="visa">💳 <span>فيزا عند الاستلام</span></button>${PROD&&S.shopSet&&S.shopSet.instapay?`<button class="opt" data-p="instapay">📲 <span>تحويل إنستاباي (تحوّل وتبعت رقم العملية)</span></button>`:""}</div></div>
    <div><span class="lbl">ملاحظات (اختياري)</span><input id="note" placeholder="مثلاً: رن الجرس مرتين"></div>
    <div class="card" id="sum"></div>
    <button class="btn pri blk" id="place">تأكيد الطلب</button></div>`);
@@ -2538,14 +2508,13 @@ function checkoutSheet(){
   s.querySelector("#place").onclick=async()=>{
     if(type==="delivery"&&!c.addr.length){closeAll();go("profile");return toast("📍 ضيف عنوان التوصيل الأول")}
     if(PROD){const b=s.querySelector("#place");b.disabled=true;try{await syncCatalog(true)}catch(e){}b.disabled=false}
-    if(CATON()){try{await syncStock()}catch(e){}}
     if(!(await confirmPrices(type==="delivery")))return;
     const short=S.cart.find(l=>l.q>prod(l.id).st);if(short){const p=prod(short.id);return toast(`⚠️ المتاح من ${p.n}: ${qty(p,p.st)} بس – عدّل السلة`)}
     const items=S.cart.map(l=>{const p=prod(l.id);return{id:p.id,n:p.n,e:p.e,q:l.q,p:price(p)}});
     const T=cartTotals(type==="delivery"),sub=T.sub,fee=T.fee;
     const o={id:PROD?newOrderId():"BM-"+(++S.ordNo),t:Date.now(),phone:c.phone,name:c.name,addr:type==="delivery"?c.addr[addr]:"استلام من الفرع",type,pay,items,sub,fee,disc:T.disc,coupon:S.coupon?S.coupon.l:null,total:T.total,st:0,note:s.querySelector("#note").value};
     if(PROD){o.uid=c.uid;o.bonus=Math.min(100,S.pendingBonus||0);S.pendingBonus=0;o.pending=true}
-    S.orders.push(o);S.cart=[];S.coupon=null;if(PROD)pushOrdersNow();else{c.pts+=Math.floor(o.total/10);markDirty(c)}closeAll();hist.length=0;R={tab:"orders"};render();
+    S.orders.push(o);S.cart=[];S.coupon=null;if(PROD)pushOrdersNow();else{c.pts+=Math.floor(o.total/10);markDirty(c)}closeAll();hist.length=0;R=o.pay==="instapay"?{tab:"order",x:o.id}:{tab:"orders"};render();
     confetti();const d=sheet(`<div class="empty" style="padding:20px 0"><div style="animation:pop .6s cubic-bezier(.2,.8,.3,1.5)">🎉</div><h2>تم استلام طلبك!</h2><p class="muted">رقم الطلب <b class="ltr">${o.id}</b><br>هنكلمك قريب لتأكيد الطلب.<br>🔒 الأسعار ثابتة على سعر النهارده حتى لو المحل غيرها قبل ما تدفع.<br>${PROD?`هتكسب <b>${ordPts(o)}</b> نقطة 🎁 أول ما الطلب يوصلك`:`كسبت <b>${Math.floor(o.total/10)}</b> نقطة 🎁`}</p><button class="btn pri blk" data-a="vieworder" data-v="${o.id}">تابع الطلب</button></div>`);
   };
 }
@@ -2555,12 +2524,29 @@ function custOrders(){
   const os=S.orders.filter(o=>o.phone===c.phone).slice().reverse();
   return topbar("طلباتي")+`<main class="main">${os.length?`<div class="col">${os.map(o=>`<button class="card" data-a="vieworder" data-v="${o.id}" style="text-align:start"><div class="row"><b class="ltr">${o.id}</b><span class="sp"></span>${stTag(o.st)}</div><div class="row" style="margin-top:6px"><span style="font-size:20px;letter-spacing:-4px">${o.items.slice(0,4).map(i=>i.e).join(" ")}</span><span class="sp"></span><span class="xs muted">${ago(o.t)}</span></div><div class="row sm" style="margin-top:4px"><span class="muted">${o.items.length} منتج • ${o.type==="delivery"?"توصيل":"استلام"}</span><span class="sp"></span><b>${fmt(o.total)}</b></div></button>`).join("")}</div>`:`<div class="empty"><div>📦</div>لسه معملتش أي طلب</div>`}</main>`;
 }
+const payTxt=o=>({cash:"💵 كاش عند الاستلام",visa:"💳 فيزا عند الاستلام",instapay:"📲 تحويل إنستاباي"})[o.pay]||"💵 كاش عند الاستلام";
+/* InstaPay: the customer transfers to the shop's address and sends the transfer number; staff confirm the money arrived */
+function ipBox(o){
+  if(o.pay!=="instapay"||o.st<0)return"";
+  const ip=(S.shopSet||{}).instapay||"";
+  if(o.paid)return`<div class="card row" style="margin-top:10px;background:var(--ok-soft,#e8f7ee);border-color:transparent"><span style="font-size:24px">✅</span><b class="sp sm">المحل أكد إن التحويل وصل</b></div>`;
+  return`<div class="card col" style="margin-top:10px;background:var(--info-soft);border-color:transparent"><b>📲 الدفع بإنستاباي</b>
+   <div class="sm">حوّل <b>${fmt(o.total)}</b> على عنوان إنستاباي بتاع المحل:</div>
+   <div class="row"><b class="ltr sp" style="font-size:17px">${esc(ip)}</b><button class="btn sm" data-a="ipcopy">نسخ</button></div>
+   ${(S.shopSet||{}).instapayName?`<div class="xs muted">باسم: ${esc(S.shopSet.instapayName)}</div>`:""}
+   <label class="lbl">رقم العملية (من رسالة إنستاباي)</label><input id="ipref" class="ltr" value="${esc(o.payRef||"")}" placeholder="مثلاً 123456789">
+   <button class="btn pri blk" data-a="payref" data-v="${o.id}">${o.payRef?"تعديل رقم العملية":"إرسال رقم العملية"}</button>
+   <div class="xs muted">${o.payRef?"⏳ مستنيين المحل يأكد إن الفلوس وصلت":"الطلب بيتجهز بعد ما المحل يتأكد من التحويل"}</div></div>`}
+const payCard=()=>!PROD||!S.session||!["owner","manager"].includes(S.session.role)?"":`<div class="card col" style="margin-top:12px"><b>📲 الدفع بإنستاباي</b><div class="xs muted">لو كتبت عنوان إنستاباي، العملاء هيلاقوا "تحويل إنستاباي" في طرق الدفع.</div>
+  <label class="lbl">عنوان إنستاباي (IPA)</label><input id="set_ip" class="ltr" value="${esc((S.shopSet||{}).instapay||"")}" placeholder="bmmarket@instapay">
+  <label class="lbl">الاسم اللي هيظهر للعميل</label><input id="set_ipn" value="${esc((S.shopSet||{}).instapayName||"")}" placeholder="مثلاً: B&M سوبر ماركت">
+  <button class="btn pri" data-a="savepay">حفظ</button></div>`;
 function custOrder(){
   const o=S.orders.find(x=>x.id===R.x);
   const steps=o.type==="pickup"?["تم استلام الطلب","جاري التجهيز","جاهز للاستلام","تم الاستلام"]:["تم استلام الطلب","جاري التجهيز","في الطريق إليك","تم التسليم"];
   return topbar(`طلب ${o.id}`)+`<main class="main"><div class="card">${o.st<0?`<div class="empty" style="padding:10px"><div>❌</div><b>الطلب ده اتلغى</b></div>`:`<div class="track">${steps.map((s,i)=>`<div class="s ${i<o.st||o.st===3?"done":i===o.st?"cur":""}"><span class="c">${i<o.st||o.st===3?"✓":i+1}</span><div><b>${s}</b>${i===o.st&&o.st<3?`<div class="xs muted">الحالة الحالية</div>`:""}</div></div>`).join("")}</div>`}
    ${o.st===2&&o.type==="delivery"?`<div class="card row" style="background:var(--info-soft);border-color:transparent"><span style="font-size:26px">🛵</span><div class="sp sm"><b>المندوب: إسلام محمود</b><div class="ltr" style="text-align:right">0101 234 5678</div></div><a class="btn sm pri" href="tel:01012345678">اتصال</a></div>`:""}</div>
-   <div class="card" style="margin-top:10px"><div class="sm muted b">${o.type==="delivery"?"📍 "+esc(o.addr):"🏪 استلام من فرع B&M"}</div><div class="sm muted">${o.pay==="cash"?"💵 كاش عند الاستلام":"💳 فيزا عند الاستلام"} • ${dt(o.t)} ${tm(o.t)}</div></div>
+   <div class="card" style="margin-top:10px"><div class="sm muted b">${o.type==="delivery"?"📍 "+esc(o.addr):"🏪 استلام من فرع B&M"}</div><div class="sm muted">${payTxt(o)} • ${dt(o.t)} ${tm(o.t)}</div></div>${ipBox(o)}
    <div class="card list" style="margin-top:10px">${o.items.map(i=>`<div class="li"><span class="ico">${pic(prod(i.id))||i.e}</span><div class="sp sm"><b>${esc(i.n)}</b><div class="muted xs">${qty(prod(i.id),i.q)} × ${fmt(i.p)}</div></div><b class="sm">${fmt(i.p*i.q)}</b></div>`).join("")}
    <div style="padding-top:8px"><div class="tot sm"><span>المجموع</span><b>${fmt(o.sub)}</b></div><div class="tot sm"><span>التوصيل</span><b>${o.fee?fmt(o.fee):"مجاني"}</b></div>${o.disc?`<div class="tot sm" style="color:var(--sale)"><span>🎡 خصم العجلة</span><b>- ${fmt(o.disc)}</b></div>`:""}<div class="tot big"><span>الإجمالي</span><span>${fmt(o.total)}</span></div></div></div>
    ${o.st===0?`<button class="btn red blk" style="margin-top:12px" data-a="custcancel" data-v="${o.id}">إلغاء الطلب</button>`:""}
@@ -2574,7 +2560,7 @@ function custProfile(){
    <div class="grid2" style="margin-top:10px"><div class="kpi"><div class="l">نقاط الولاء 🎁</div><div class="v num">${c.pts}</div><div class="d muted">= ${fmt(c.pts/10)} خصم</div></div><div class="kpi"><div class="l">طلباتي</div><div class="v num">${n}</div></div></div>
    <div class="sec"><h2>عناويني</h2><a data-a="addaddr">+ إضافة</a></div>
    <div class="card list">${c.addr.map(a=>`<div class="li sm">📍 ${esc(a)}</div>`).join("")}</div>
-   ${themeCard()}
+   ${themeCard()}${pkCard()}
     ${verCard()}<button class="btn red blk" style="margin-top:14px" data-a="logout">تسجيل الخروج</button>
    <div class="card list menu" style="margin-top:14px"><a class="li sm" href="${PRIVACY_URL}"><span class="ico">🔒</span><b class="sp">سياسة الخصوصية</b><span>←</span></a><button class="li sm" data-a="delacct" style="color:var(--sale)"><span class="ico">🗑️</span><b class="sp">حذف حسابي نهائياً</b><span>←</span></button></div>
    <a class="xs muted" style="display:block;text-align:center;margin-top:12px" href="img/p/CREDITS.txt">مصادر صور المنتجات</a></main>`;
@@ -2584,7 +2570,7 @@ function custProfile(){
 let delAfterGoogle=false;
 function delAcctSheet(){
   const c=me();if(!c)return;
-  const lk=(S.loginMap||{})[c.phone],isG=PROD&&lk==="G";
+  const isG=PROD&&(c.google||(S.loginMap||{})[c.phone]==="G");
   const s=sheet(`<h2>حذف الحساب نهائياً</h2><p class="sm muted">هيتمسح حسابك وبياناتك (الاسم، رقم الموبايل، الإيميل، العناوين، نقاط الولاء) ومش هتقدر ترجعه. الطلبات القديمة بتفضل عند المحل لأنها فواتير بيع.</p>
    ${PROD&&!isG?`<label class="lbl">اكتب كلمة السر للتأكيد</label><input id="da_p" type="password">`:isG?`<p class="sm muted">هنطلب منك تختار حساب جوجل تاني للتأكيد.</p>`:""}
    <button class="btn red blk" id="da_ok" style="margin-top:12px">احذف حسابي</button><button class="btn blk" style="margin-top:8px" id="da_no">رجوع</button>`);
@@ -2596,22 +2582,17 @@ function delAcctSheet(){
       if(PROD){
         const p=s.querySelector("#da_p").value;if(!p)return toast("اكتب كلمة السر");
         b.disabled=true;toast("⏳ جاري حذف الحساب…");
-        const rl=await resolveLogin(c.phone);if(rl.google)throw new Error("الحساب ده متسجل بجوجل");
-        setAuth(await authCall("signInWithPassword",{email:rl.email,password:p,returnSecureToken:true}));
-        return delAcctProd(c);
+        return await delAcctProd(c,{password:p});
       }
-      if(DB.on){b.disabled=true;await dbDel("customers",c.phone)} /* older shared-Firestore demo mode */
       delAcctLocal(c);
     }catch(e){b.disabled=false;toast(aErr(e))}
   };
 }
-async function delAcctProd(c){
-  if(S.auth.uid!==c.uid)throw new Error("الحساب اللي اخترته مش هو الحساب ده");
-  const keys=[c.phone];if(c.email)keys.push(String(c.email).toLowerCase());
-  const own=[];for(const k of keys){try{const d=await dbGet("logins",k);if(d&&d.uid===c.uid)own.push(k)}catch(e){}}
-  await dbCommitRaw([{delete:FS_BASE()+"/users/"+c.uid},...own.map(k=>({delete:FS_BASE()+"/logins/"+k}))]);
-  await authCall("delete",{idToken:S.auth.idToken});
-  delAcctLocal(c);
+async function delAcctProd(c,proof){
+  if(!S.auth||S.auth.uid!==c.uid)throw new Error("SESSION_EXPIRED");
+  await api("POST","/me/delete",proof);
+  try{NAT().restoreClear&&NAT().restoreClear()}catch(e){}
+  S.auth=null;delAcctLocal(c);
 }
 function delAcctLocal(c){
   S.customers=S.customers.filter(x=>x!==c);S.orders=S.orders.filter(o=>o.phone!==c.phone);S.cart=[];
@@ -2789,7 +2770,7 @@ function aOrders(){
   return aTop("الطلبات الأونلاين")+`<main class="main"><div class="chips" style="margin-bottom:12px">${[["active","النشطة"],["0","الجديدة"],["done","المكتملة"],["all","الكل"]].map(([k,n])=>`<button class="chip ${oFilter===k?"on":""}" data-a="ofilter" data-v="${k}">${n} (${c(k)})</button>`).join("")}</div>
   <div class="col">${list.map(o=>`<div class="card"><div class="row"><b class="ltr">${o.id}</b>${stTag(o.st)}<span class="sp"></span><span class="xs muted">${ago(o.t)}</span></div>
    <div class="row sm" style="margin-top:6px"><b>${esc(o.name)}</b><span class="muted ltr">${o.phone}</span></div>
-   <div class="xs muted">${o.type==="delivery"?"🛵 "+esc(o.addr):"🏪 استلام من الفرع"} • ${o.pay==="cash"?"💵 كاش":"💳 فيزا"}</div>
+   <div class="xs muted">${o.type==="delivery"?"🛵 "+esc(o.addr):"🏪 استلام من الفرع"} • ${payTxt(o)}</div>${o.pay==="instapay"?`<div class="xs" style="margin-top:4px">${o.paid?`<span class="tag t-green">✅ الدفع اتأكد</span>`:o.payRef?`<span class="tag t-gold">📲 رقم العملية: <span class="ltr">${esc(o.payRef)}</span></span> <button class="btn sm" data-a="opaid" data-v="${o.id}">✓ الفلوس وصلت</button>`:`<span class="tag t-red">📲 العميل لسه مبعتش رقم التحويل</span>`}</div>`:""}
    <div class="sm" style="margin:6px 0">${o.items.map(i=>`${i.e} ${esc(i.n)} ×${qty(prod(i.id),i.q)}`).join("، ")}</div>
    ${o.st>=0&&o.st<3&&ordBad(o).length?`<div class="xs" style="color:var(--sale);font-weight:700;margin-bottom:6px">⚠️ سعر مش مطابق لسعر المحل وقت الطلب: ${ordBad(o).map(i=>`${esc(i.n)} اتطلب بـ ${fmt(i.p)} وكان بـ ${fmt(priceAt(prod(i.id),o.u||o.t))}`).join("، ")}. راجع العميل قبل ما تقبل.</div>`:""}
    ${o.note?`<div class="xs" style="color:var(--warn)">📝 ${esc(o.note)}</div>`:""}
@@ -2935,7 +2916,7 @@ function aShift(){
    `<div class="card"><div class="empty" style="padding:10px"><div>💰</div><b>الوردية مقفولة</b></div><label class="lbl">الرصيد الافتتاحي (فكة)</label><input id="float" type="number" value="500"><button class="btn pri blk" style="margin-top:10px" data-a="openshift">فتح وردية جديدة</button></div>`}</main>`;
 }
 function aSettings(){
-  return aTop("الإعدادات")+`<main class="main">${dbCard()}${catCard()}<div class="card col" style="margin-top:12px"><b>بيانات المتجر</b><div><label class="lbl">اسم المتجر</label><input value="B&M سوبر ماركت"></div><div><label class="lbl">التليفون</label><input value="0223456789" class="ltr"></div><div><label class="lbl">رسوم التوصيل / حد التوصيل المجاني</label><div class="row"><input value="15"><input value="300"></div></div></div>
+  return aTop("الإعدادات")+`<main class="main">${dbCard()}${catCard()}${payCard()}<div class="card col" style="margin-top:12px"><b>بيانات المتجر</b><div><label class="lbl">اسم المتجر</label><input value="B&M سوبر ماركت"></div><div><label class="lbl">التليفون</label><input value="0223456789" class="ltr"></div><div><label class="lbl">رسوم التوصيل / حد التوصيل المجاني</label><div class="row"><input value="15"><input value="300"></div></div></div>
   <div class="card col" style="margin-top:12px"><b>🖨️ طابعة الفواتير</b><div class="seg"><button class="${S.printer==="58"?"on":""}" data-a="printer" data-v="58">58 مم</button><button class="${S.printer==="80"?"on":""}" data-a="printer" data-v="80">80 مم</button></div><button class="btn" data-a="print">طباعة صفحة تجربة</button></div>
   ${themeCard()}
   <div class="card col" style="margin-top:12px"><b>بيانات العرض</b><p class="sm muted" style="margin:0">رجّع كل البيانات التجريبية زي ما كانت أول مرة.</p><button class="btn red" data-a="reset">إعادة ضبط بيانات العرض</button></div></main>`;
@@ -3083,6 +3064,12 @@ const A={
   newstaff:()=>newStaff(),
   ownersetup:()=>ownerSetup(),
   google:()=>googleStart(),
+  pklogin:()=>passkeyLogin(),
+  pkadd:()=>passkeyAdd(),
+  ipcopy:()=>{const t=(S.shopSet||{}).instapay||"";try{navigator.clipboard.writeText(t).then(()=>toast("✓ اتنسخ"),()=>toast(t))}catch(e){toast(t)}},
+  payref:v=>{const o=S.orders.find(x=>x.id===v),r=($("#ipref").value||"").trim();if(!o)return;if(r.length<4)return toast("اكتب رقم العملية");o.payRef=r;if(!o.pending)o.payPend=true;save();pushOrdersNow();toast("✓ اتبعت – المحل هيأكد قريب")},
+  opaid:v=>{if(!can("orders"))return toast("🔒 مش مسموح لصلاحيتك");const o=S.orders.find(x=>x.id===v);if(!o)return;o.paid=true;o.paidPend=true;save();pushOrdersNow();toast("✓ الدفع اتأكد")},
+  savepay:async()=>{try{const ip=$("#set_ip").value.trim(),n=$("#set_ipn").value.trim();await api("PUT","/settings",{instapay:ip,instapayName:n});S.shopSet=Object.assign({},S.shopSet,{instapay:ip,instapayName:n});save();toast("✓ اتحفظ")}catch(e){toast(aErr(e))}},
   chkupd:()=>checkUpdate(true),
   delstaff:v=>delStaff(v),
   wheel:()=>wheelSheet(),
@@ -3115,7 +3102,7 @@ const _render=render;
 render=function(){_render();startCarousel();if(R.tab==="search")setTimeout(()=>{const q=$("#q");if(q){searchResults(q.value);q.focus()}},0)};
 render();
 syncAccounts();
-if(PROD&&!S.session)checkOwner();
+if(PROD&&!S.session){checkOwner();setTimeout(restoreLogin,800)}
 setTimeout(()=>checkUpdate(false),4000);
 setInterval(()=>{if(PROD&&S.session&&!document.hidden&&navigator.onLine!==false)syncAccounts()},30000); /* new orders / status updates */
 if(PROD&&!S.session)syncCatalog(true);

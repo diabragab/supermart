@@ -461,7 +461,7 @@ on("POST", "/orders", async (c) => {
   const items = typeof o.items === "string" ? o.items : JSON.stringify(o.items || []);
   if (!/^BM-[A-Z0-9]{3,20}$/.test(id) || items.length > 20000 || num(o.total) < 0) fail(400, "INVALID_ORDER");
   const bonus = Math.max(0, Math.min(100, Math.floor(num(o.bonus))));
-  const pay = ["cash", "card", "instapay", "wallet"].includes(o.pay) ? o.pay : "cash";
+  const pay = ["cash", "visa", "card", "instapay", "wallet"].includes(o.pay) ? o.pay : "cash";
   const ex = await c.env.DB.prepare("SELECT uid FROM orders WHERE id = ?").bind(id).first();
   if (ex) { if (ex.uid !== me.uid) fail(409, "ALREADY_EXISTS"); return json({ ok: true, again: true }); }
   await c.env.DB.batch([
