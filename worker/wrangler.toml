@@ -1,0 +1,20 @@
+name = "bm-api"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+workers_dev = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "bm-db"
+database_id = "bb12b19f-a579-4e2c-adea-9c1189bd69f0"
+migrations_dir = "migrations"
+
+[triggers]
+crons = ["17 3 * * *"]
+
+[vars]
+APK_PACKAGE = "com.bm.supermarket"
+# SHA-256 of the signing certificates: Google Play signing, upload key, demo key
+APK_SHA256 = "7D:94:A5:DE:C3:77:22:47:0B:E3:F9:47:2D:4B:76:97:EC:BA:79:C7:53:F2:6F:B3:8E:FE:40:D5:1E:E6:54:BB,82:4B:E4:2F:1E:B5:15:68:B6:99:40:6D:25:FC:F9:24:8E:AA:D7:4F:F2:E6:FE:40:31:38:EB:98:3D:AE:63:6A,78:AB:2E:4A:8B:8D:C3:75:D1:8C:77:FA:D1:53:04:26:68:74:8C:A4:5C:7A:7E:08:06:38:8F:D8:3A:AB:D6:AC"
+GOOGLE_CLIENT_IDS = "240920035101-rb80k4vdtforgeo8qdj011a401r4gkkk.apps.googleusercontent.com"
+# RP_ID is set once the workers.dev name is known. PEPPER is a secret (wrangler secret put PEPPER).
