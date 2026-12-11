@@ -444,9 +444,9 @@ on("GET", "/sync", async (c) => {
   if (out.users) out.users = out.users.map(pubUser);
   if (out.orders) out.orders = out.orders.map(ordOut);
   if (me) out.me = pubUser(me);
-  const st = await db.prepare("SELECT k, v FROM meta WHERE k LIKE 'set.%' OR k = 'owner'").all();
+  const st = await db.prepare("SELECT k, v FROM meta WHERE k LIKE 'set.%' OR k = 'owner' UNION ALL SELECT 'catOn', 1 FROM (SELECT 1 FROM products LIMIT 1)").all();
   out.settings = {};
-  st.results.forEach((r) => { if (r.k === "owner") out.ownerSet = true; else out.settings[r.k.slice(4)] = r.v; });
+  st.results.forEach((r) => { if (r.k === "owner") out.ownerSet = true; else if (r.k === "catOn") out.catOn = true; else out.settings[r.k.slice(4)] = r.v; });
   return json(out);
 }, "optional");
 
