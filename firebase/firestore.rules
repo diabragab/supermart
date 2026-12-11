@@ -7,6 +7,10 @@ rules_version = '2';
 //   meta/owner   records who the owner is; once it exists nobody else can become owner
 //   logins/{key} phone or email → the hidden Firebase login behind it (keeps phone & email unique)
 //   orders/{id}  online orders; customers create/cancel their own, staff move them along
+//   catalog/meta + catalog/c0..c2   products and selling prices (anyone can read, so guests see prices)
+//   costs/c0..c2 buying prices (staff who see profit)
+//   stock/c0..c2 quantities; sales and returns change them with "increment"
+//   sales/{id}   one doc per invoice (shop sale or delivered online order)
 //
 // Loyalty points (users.pts) can only be added by owner/manager/cashier (when an order is delivered).
 service cloud.firestore {
@@ -129,6 +133,54 @@ service cloud.firestore {
               || (request.resource.data.ptsGiven == true && request.resource.data.st == 3
                   && resource.data.get('ptsGiven', false) == false)))
       );
+      allow delete: if false;
+    }
+
+    // ---------- shared products, prices, stock and invoices ----------
+    function hasRole(r) { return hasProfile() && myRole() in r; }
+    function catalogEditors() { return ['owner', 'manager', 'inventory']; }
+
+    match /catalog/{doc} {
+      allow read: if true;   // product names and selling prices are public, like the shop shelf
+      // the owner puts the catalog online once (meta can't exist yet)
+      allow create: if isOwner();
+      // owner / manager / stock keeper edit products; meta only gets its chunk versions raised
+      allow update: if hasRole(catalogEditors())
+        && (doc != 'meta' || changed().hasOnly(['v0', 'v1', 'v2']));
+      allow delete: if false;
+    }
+
+    match /costs/{doc} {
+      allow read: if hasRole(['owner', 'manager', 'inventory', 'accountant']);
+      allow create: if isOwner();
+      allow update: if hasRole(catalogEditors());
+      allow delete: if false;
+    }
+
+    match /stock/{doc} {
+      allow read: if hasProfile();   // customers see what's in stock before ordering
+      allow create: if isOwner();
+      // sales take away, returns add back, a stock count sets the number
+      allow update: if isStaff();
+      allow delete: if false;
+    }
+
+    match /sales/{saleId} {
+      allow get, list: if hasRole(['owner', 'manager', 'accountant']);
+      // a cashier / manager / owner records his own invoice; u is the server time
+      allow create: if hasRole(['owner', 'manager', 'cashier'])
+        && request.resource.data.keys().hasOnly(['no', 't', 'u', 'by', 'cashier', 'items', 'sub', 'disc', 'total', 'pay', 'cashPart', 'given', 'online', 'ret'])
+        && request.resource.data.by == request.auth.uid
+        && request.resource.data.u == request.time
+        && request.resource.data.ret == false
+        && request.resource.data.items is string && request.resource.data.items.size() < 40000
+        && request.resource.data.total is number;
+      // a return: only marks the invoice as returned, once
+      allow update: if isStaff()
+        && (resource.data.by == request.auth.uid || hasRole(['owner', 'manager', 'accountant']))
+        && changed().hasOnly(['ret', 'u'])
+        && resource.data.ret == false && request.resource.data.ret == true
+        && request.resource.data.u == request.time;
       allow delete: if false;
     }
 

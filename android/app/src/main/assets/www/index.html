@@ -1781,7 +1781,7 @@ if(!S)S=seed();
 /* catalog upgrade: swap the old sample items for the current catalog, keep items the store added itself */
 if((S.cv||1)<CATALOG_V){const fresh=seedProducts(),ids=new Set(fresh.map(p=>p.id)),bcs=new Set(fresh.map(p=>p.bc));
   const own=(S.products||[]).filter(p=>!(p.id<=33||(p.id>=1001&&p.id<=1277)||(p.id>=2001&&p.id<=3000))&&!ids.has(p.id)&&!bcs.has(p.bc));
-  S.products=fresh.concat(own);S.cart=[];if(S.pos){S.pos.lines=[];S.pos.held=[]}S.cv=CATALOG_V;try{localStorage.setItem("bm_app",JSON.stringify(S))}catch(e){}}
+  S.products=fresh.concat(own);if(S.cat)S.cat.v=[0,0,0];S.cart=[];if(S.pos){S.pos.lines=[];S.pos.held=[]}S.cv=CATALOG_V;try{localStorage.setItem("bm_app",JSON.stringify(S))}catch(e){}}
 function save(){try{localStorage.setItem("bm_app",JSON.stringify(S))}catch(e){}}
 
 
@@ -1837,9 +1837,9 @@ const pwOk=(acc,id,p)=>acc.ph?acc.ph===pwHash(id,p):acc.pass===p;
 const CFG=window.BM_FIREBASE||{};
 const DB={on:!!CFG.projectId,status:"local",last:null,busy:false};
 const dbUrl=p=>`https://firestore.googleapis.com/v1/projects/${encodeURIComponent(CFG.projectId)}/databases/(default)/documents/${p}?${CFG.apiKey?"key="+encodeURIComponent(CFG.apiKey):""}`;
-function fetchT(u,o){const c=new AbortController();const t=setTimeout(()=>c.abort(),7000);return fetch(u,Object.assign({signal:c.signal},o||{})).finally(()=>clearTimeout(t))}
+function fetchT(u,o){const c=new AbortController();const t=setTimeout(()=>c.abort(),o&&o.timeout||7000);return fetch(u,Object.assign({signal:c.signal},o||{})).finally(()=>clearTimeout(t))}
 function toF(o){const f={};for(const k in o){const v=o[k];if(v==null)continue;if(typeof v==="number")f[k]=Number.isInteger(v)?{integerValue:String(v)}:{doubleValue:v};else if(typeof v==="boolean")f[k]={booleanValue:v};else if(Array.isArray(v))f[k]={arrayValue:{values:v.map(x=>({stringValue:String(x)}))}};else f[k]={stringValue:String(v)}}return{fields:f}}
-function fromF(d){const o={},f=d.fields||{};for(const k in f){const v=f[k];o[k]=v.stringValue!==undefined?v.stringValue:v.integerValue!==undefined?+v.integerValue:v.doubleValue!==undefined?v.doubleValue:v.booleanValue!==undefined?v.booleanValue:v.arrayValue?(v.arrayValue.values||[]).map(x=>x.stringValue):null}return o}
+function fromF(d){const o={},f=d.fields||{};for(const k in f){const v=f[k];o[k]=v.stringValue!==undefined?v.stringValue:v.integerValue!==undefined?+v.integerValue:v.doubleValue!==undefined?v.doubleValue:v.booleanValue!==undefined?v.booleanValue:v.timestampValue!==undefined?Date.parse(v.timestampValue):v.arrayValue?(v.arrayValue.values||[]).map(x=>x.stringValue):null}return o}
 async function fsErr(r){const j=await r.json().catch(()=>({}));return new Error(j.error&&(j.error.status||j.error.message)||"HTTP "+r.status)}
 async function fsFetch(path,o,qs){o=Object.assign({},o||{});const h=Object.assign({},o.headers||{});const t=PROD?await token():null;if(t)h.Authorization="Bearer "+t;o.headers=h;return fetchT(dbUrl(path)+(qs||""),o)}
 const withId=d=>Object.assign(fromF(d),{_id:d.name.split("/").pop()});
@@ -1919,8 +1919,8 @@ async function token(){
   if(!r.ok){if(r.status===400){S.auth=null;save()}throw new Error(j.error&&j.error.message||"HTTP "+r.status)}
   setAuth(j);return S.auth.idToken}
 const FS_BASE=()=>`projects/${CFG.projectId}/databases/(default)/documents`;
-async function fsPost(op,body){const t=await token();const r=await fetchT(`https://firestore.googleapis.com/v1/${FS_BASE()}:${op}?key=${encodeURIComponent(CFG.apiKey)}`,{method:"POST",headers:Object.assign({"Content-Type":"application/json"},t?{Authorization:"Bearer "+t}:{}),body:JSON.stringify(body)});if(!r.ok)throw await fsErr(r);return r.json()}
-const dbCommitRaw=writes=>fsPost("commit",{writes});
+async function fsPost(op,body,timeout){const t=await token();const r=await fetchT(`https://firestore.googleapis.com/v1/${FS_BASE()}:${op}?key=${encodeURIComponent(CFG.apiKey)}`,{timeout,method:"POST",headers:Object.assign({"Content-Type":"application/json"},t?{Authorization:"Bearer "+t}:{}),body:JSON.stringify(body)});if(!r.ok)throw await fsErr(r);return r.json()}
+const dbCommitRaw=(writes,timeout)=>fsPost("commit",{writes},timeout);
 /* create several docs at once (all or nothing), each only if it doesn't exist yet */
 const dbCommit=writes=>dbCommitRaw(writes.map(([path,o])=>({update:Object.assign({name:FS_BASE()+"/"+path},toF(o)),currentDocument:{exists:false}})));
 async function dbQuery(col,field,val){const j=await fsPost("runQuery",{structuredQuery:{from:[{collectionId:col}],where:{fieldFilter:{field:{fieldPath:field},op:"EQUAL",value:{stringValue:val}}}}});return j.filter(x=>x.document).map(x=>withId(x.document))}
@@ -1966,6 +1966,127 @@ async function syncOrdersProd(){
   const local=S.orders.filter(o=>o.pending||o.dirty);
   S.orders=docs.map(ordFrom).filter(o=>!local.some(l=>l.id===o.id)).concat(local).sort((a,b)=>a.t-b.t);
 }
+/* ---------- SHARED CATALOG, STOCK & INVOICES (Firestore "catalog", "costs", "stock", "sales") ----------
+   catalog/meta  {v0,v1,v2}: version of each chunk; a phone downloads a chunk again only when its version went up
+   catalog/cK    one field per product, pID = the product as JSON (no buying price, no stock)
+   costs/cK      pID = buying price (staff only)
+   stock/cK      pID = quantity; sales, deliveries and returns use "increment", so two phones never overwrite each other
+   sales/{id}    one doc per invoice (cashier sale or delivered online order); u = server time of the last change
+   Products go to chunk (id % 3). The owner uploads the built-in catalog once from Settings. */
+const NCH=3,chOf=id=>Math.abs(+id)%NCH,pk=id=>"p"+id;
+const catDoc=p=>JSON.stringify({bc:p.bc,n:p.n,c:p.c,p:p.p,offer:p.offer||null,e:p.e,kg:!!p.kg,min:p.min||0});
+const fVal=v=>Number.isInteger(v)?{integerValue:String(v)}:{doubleValue:v};
+const canCost=()=>isStaff()&&["owner","manager","inventory","accountant"].includes(S.session.role);
+const canAllSales=()=>isStaff()&&["owner","manager","accountant"].includes(S.session.role);
+const CATON=()=>PROD&&S.cat.online;
+const newInvId=()=>"F"+Date.now().toString(36).toUpperCase()+Math.floor(Math.random()*1296).toString(36).toUpperCase().padStart(2,"0");
+const mineSale=s=>!s.by||!S.session||s.by===S.session.uid;
+let catBusy=false;
+if(!S.cat)S.cat={v:[0,0,0],last:0,online:false,pq:[],salesU:0};
+/* the demo invoices that came with the app are not real sales */
+if(PROD&&!S.cat.clean){S.sales=S.sales.filter(s=>s.by||s.online||!["أحمد سمير","منى خالد"].includes(s.cashier));S.cat.clean=1;save()}
+/* stock change from this phone's invoices that the server doesn't have yet */
+function pendDelta(){const d={};S.sales.forEach(s=>{const sg=(s.pend?-1:0)+(s.retPend?1:0);if(sg)s.items.forEach(i=>{d[i.id]=r2((d[i.id]||0)+sg*i.q)})});return d}
+const stockIncs=(items,sign)=>{const by={};items.forEach(i=>{const k=chOf(i.id);(by[k]=by[k]||[]).push({fieldPath:pk(i.id),increment:fVal(r2(sign*i.q))})});
+  return Object.keys(by).map(k=>({transform:{document:FS_BASE()+"/stock/c"+k,fieldTransforms:by[k]}}))};
+const saleDoc=s=>({no:s.no||0,t:s.t,by:s.by,cashier:s.cashier||"",items:JSON.stringify(s.items),sub:s.sub,disc:s.disc||0,total:s.total,pay:s.pay,cashPart:s.cashPart,given:s.given,online:s.online||null,ret:!!s.ret});
+const saleFrom=d=>{let items=[];try{items=JSON.parse(d.items)}catch(e){}return{id:d._id,no:d.no,t:d.t,u:d.u,by:d.by,cashier:d.cashier,items,sub:d.sub,disc:d.disc||0,total:d.total,pay:d.pay,cashPart:d.cashPart,given:d.given,online:d.online||undefined,ret:!!d.ret,synced:true}};
+const errIs=(e,...k)=>k.some(x=>String(e&&e.message||"").includes(x));
+async function pushSalesProd(){
+  if(!CATON()||!S.auth||!isStaff())return;
+  let bad=0;
+  for(const s of S.sales.filter(x=>x.by&&((x.pend&&x.by===S.auth.uid)||(x.retPend&&!x.pend&&(x.by===S.auth.uid||canAllSales()))))){
+    const doc=FS_BASE()+"/sales/"+s.id;
+    try{
+      if(s.pend){
+        try{await dbCommitRaw([{update:Object.assign({name:doc},toF(saleDoc(s))),currentDocument:{exists:false},updateTransforms:[{fieldPath:"u",setToServerValue:"REQUEST_TIME"}]}].concat(stockIncs(s.items,-1)))}
+        catch(e){if(!errIs(e,"ALREADY_EXISTS","FAILED_PRECONDITION"))throw e} /* already there: an earlier try went through */
+        delete s.pend;s.synced=true}
+      if(s.retPend){
+        await dbCommitRaw([{update:{name:doc,fields:{ret:{booleanValue:true}}},updateMask:{fieldPaths:["ret"]},currentDocument:{exists:true},updateTransforms:[{fieldPath:"u",setToServerValue:"REQUEST_TIME"}]}].concat(stockIncs(s.items,1)));
+        delete s.retPend}
+    }catch(e){if(isNet(e))throw e;delete s.pend;delete s.retPend;s.syncErr=true;bad++}
+  }
+  if(bad)toast(`⚠️ ${bad} فاتورة اترفضت من السيرفر – فضلت على الموبايل ده بس`);
+}
+async function pushCatalogProd(){
+  if(!CATON()||!S.auth||!can("inv"))return;
+  while(S.cat.pq.length){
+    const q=S.cat.pq[0],p=prod(q.id);
+    if(p){const k=chOf(p.id),f=pk(p.id),one=(col,v)=>({update:{name:FS_BASE()+"/"+col+"/c"+k,fields:{[f]:v}},updateMask:{fieldPaths:[f]}});
+      const w=[one("catalog",{stringValue:catDoc(p)}),one("costs",fVal(+p.cost||0)),{transform:{document:FS_BASE()+"/catalog/meta",fieldTransforms:[{fieldPath:"v"+k,increment:{integerValue:"1"}}]}}];
+      /* a stock count sets the number; this phone's unsent sales are added back because they will still subtract on the server */
+      if(q.st)w.push(one("stock",fVal(r2((+p.st||0)-(pendDelta()[p.id]||0)))));
+      try{await dbCommitRaw(w)}catch(e){if(isNet(e))throw e;toast("⚠️ تعديل "+p.n+" اترفض من السيرفر")}}
+    S.cat.pq.shift();save();
+  }
+}
+async function syncStock(){
+  if(!CATON()||!S.auth)return false;
+  await pushSalesProd();
+  const docs=await Promise.all([...Array(NCH)].map((_,k)=>dbGet("stock","c"+k)));
+  const d=pendDelta(),edit=new Set(S.cat.pq.filter(x=>x.st).map(x=>x.id));let ch=false;
+  docs.forEach(doc=>{if(doc)for(const f in doc){if(f[0]!=="p")continue;const id=+f.slice(1),p=prod(id);if(!p||edit.has(id))continue;
+    const st=r2(Math.max(0,(+doc[f]||0)+(d[id]||0)));if(st!==p.st){p.st=st;ch=true}}});
+  return ch;
+}
+async function pullSalesProd(){
+  if(!CATON()||!canAllSales())return false;
+  const since=Math.max(S.cat.salesU||0,startOf(29));let ch=false;
+  for(let page=0;page<5;page++){
+    const j=await fsPost("runQuery",{structuredQuery:{from:[{collectionId:"sales"}],where:{fieldFilter:{field:{fieldPath:"u"},op:"GREATER_THAN",value:{timestampValue:new Date(Math.max(S.cat.salesU||0,since)).toISOString()}}},orderBy:[{field:{fieldPath:"u"},direction:"ASCENDING"}],limit:300}});
+    const docs=j.filter(x=>x.document).map(x=>saleFrom(withId(x.document)));
+    docs.forEach(d=>{const i=S.sales.findIndex(s=>s.id===d.id);if(i<0)S.sales.push(d);else if(!S.sales[i].pend&&!S.sales[i].retPend)S.sales[i]=d;
+      if(d.u>(S.cat.salesU||0))S.cat.salesU=d.u;ch=true});
+    if(docs.length<300)break;
+  }
+  if(ch){const keep=startOf(59);S.sales=S.sales.filter(s=>s.t>=keep||s.pend||s.retPend).sort((a,b)=>a.t-b.t)}
+  return ch;
+}
+/* download what changed; runs at most every 2 minutes unless forced */
+async function syncCatalog(force){
+  if(!PROD||catBusy)return false;
+  if(!force&&Date.now()-(S.cat.last||0)<12e4)return false;
+  catBusy=true;let ch=false;
+  try{
+    await pushCatalogProd();
+    const m=await dbGet("catalog","meta");S.cat.last=Date.now();
+    S.cat.online=!!m;
+    if(m){
+      const edit=new Set(S.cat.pq.map(x=>x.id));
+      for(let k=0;k<NCH;k++){
+        const v=+m["v"+k]||0;if(v<=(S.cat.v[k]||0))continue;
+        const d=await dbGet("catalog","c"+k),cs=canCost()?await dbGet("costs","c"+k):null;
+        if(d)for(const f in d){if(f[0]!=="p")continue;const id=+f.slice(1);if(!id||edit.has(id))continue;
+          let o;try{o=JSON.parse(d[f])}catch(e){continue}
+          let p=prod(id);if(!p){p={id,st:0,cost:0};S.products.push(p)}
+          Object.assign(p,{bc:o.bc,n:o.n,c:o.c,p:+o.p,offer:o.offer?+o.offer:null,e:o.e,kg:!!o.kg,min:+o.min||0});
+          if(cs&&cs[f]!=null)p.cost=+cs[f]}
+        S.cat.v[k]=v;ch=true}
+      if(S.session&&S.auth){if(await syncStock())ch=true;if(await pullSalesProd())ch=true}
+    }
+  }catch(e){}
+  catBusy=false;save();
+  if(ch&&S.session&&!$("#ovs").children.length)render();
+  return ch;
+}
+async function pushCatalogNow(){if(!CATON())return;try{await pushCatalogProd()}catch(e){}save()}
+async function pushSalesNow(){if(!CATON())return;try{await pushSalesProd()}catch(e){}save()}
+/* one time, by the owner: put the catalog, buying prices and current stock online */
+async function uploadCatalog(){
+  if(!PROD||!S.auth||!S.session||S.session.role!=="owner")return toast("🔒 المالك بس يقدر يعمل ده");
+  toast("⏳ جاري رفع الكتالوج…");
+  try{
+    const c=[],co=[],st=[];for(let k=0;k<NCH;k++){c.push({});co.push({});st.push({})}
+    S.products.forEach(p=>{const k=chOf(p.id),f=pk(p.id);c[k][f]={stringValue:catDoc(p)};co[k][f]=fVal(+p.cost||0);st[k][f]=fVal(r2(+p.st||0))});
+    const w=[],meta={};
+    for(let k=0;k<NCH;k++){w.push({update:{name:FS_BASE()+"/catalog/c"+k,fields:c[k]}},{update:{name:FS_BASE()+"/costs/c"+k,fields:co[k]}},{update:{name:FS_BASE()+"/stock/c"+k,fields:st[k]}});meta["v"+k]={integerValue:"1"}}
+    w.push({update:{name:FS_BASE()+"/catalog/meta",fields:meta},currentDocument:{exists:false}});
+    await dbCommitRaw(w,60000);
+    S.cat.online=true;S.cat.v=[1,1,1];S.cat.last=0;save();render();toast("✅ الكتالوج بقى أونلاين – كل الموبايلات هتاخده");
+  }catch(e){toast(errIs(e,"ALREADY_EXISTS","FAILED_PRECONDITION")?"الكتالوج متسجل أونلاين قبل كده":aErr(e));syncCatalog(true)}
+}
+const catCard=()=>!PROD?"":`<div class="card row" style="margin-top:12px"><span style="font-size:22px">📦</span><div class="sp sm"><b>الأصناف والأسعار والمخزون</b> ${S.cat.online?`<span class="tag t-green">☁️ مشتركة أونلاين</span>`:`<span class="tag t-gray">💾 على الموبايل</span>`}<div class="xs muted">${S.cat.online?"أي تعديل في سعر أو رصيد بيوصل لكل الموبايلات خلال دقيقتين":"كل موبايل شايف نسخته بس. ارفعها مرة واحدة من موبايل المالك."}</div></div>${S.cat.online?`<button class="btn sm" data-a="catsync">🔄 تحديث</button>`:S.session.role==="owner"?`<button class="btn sm pri" data-a="catup">☁️ رفع</button>`:""}</div>`;
 async function pushOrdersNow(){if(!PROD||!S.auth)return;try{await pushOrdersProd()}catch(e){}save();render()}
 const newOrderId=()=>"BM-"+Date.now().toString(36).slice(-5).toUpperCase()+Math.floor(Math.random()*36*36).toString(36).toUpperCase().padStart(2,"0");
 /* ---------- in-app update check (new APK on GitHub releases of the same channel) ---------- */
@@ -2011,12 +2132,12 @@ async function syncProd(manual){
       const docs=await dbList("users");const seen=new Set(docs.map(d=>d._id));
       docs.forEach(d=>applyUser(d._id,d));
       S.customers=S.customers.filter(c=>c.dirty||(c.uid&&seen.has(c.uid)));S.users=S.users.filter(u=>seen.has(u.uid));
-      await syncOrdersProd();
+      await syncOrdersProd();await pushSalesProd();await syncCatalog(manual);
       if(manual)toast(`🔄 اتزامن: ${S.customers.length} عميل • ${S.users.length} موظف • ${S.orders.length} طلب`);
     }else{
       const d=await dbGet("users",S.session.uid);
       if(!d){DB.busy=false;return forceLogout("الحساب ده مش موجود")}
-      applyUser(S.session.uid,d);await syncOrdersProd();if(manual)toast("🔄 اتزامن");
+      applyUser(S.session.uid,d);await syncOrdersProd();await syncCatalog(manual);if(manual)toast("🔄 اتزامن");
     }
     delete S.session.offline;DB.status="online";DB.last=Date.now();
   }catch(e){
@@ -2355,8 +2476,9 @@ function checkoutSheet(){
   s.querySelectorAll("[data-p]").forEach(b=>b.onclick=()=>{pay=b.dataset.p;s.querySelectorAll("[data-p]").forEach(x=>x.classList.toggle("on",x===b))});
   s.querySelectorAll("[data-ad]").forEach(b=>b.onclick=()=>{addr=+b.dataset.ad;s.querySelectorAll("[data-ad]").forEach(x=>x.classList.toggle("on",x===b))});
   upd();
-  s.querySelector("#place").onclick=()=>{
+  s.querySelector("#place").onclick=async()=>{
     if(type==="delivery"&&!c.addr.length){closeAll();go("profile");return toast("📍 ضيف عنوان التوصيل الأول")}
+    if(CATON()){try{await syncStock()}catch(e){}}
     const short=S.cart.find(l=>l.q>prod(l.id).st);if(short){const p=prod(short.id);return toast(`⚠️ المتاح من ${p.n}: ${qty(p,p.st)} بس – عدّل السلة`)}
     const items=S.cart.map(l=>{const p=prod(l.id);return{id:p.id,n:p.n,e:p.e,q:l.q,p:price(p)}});
     const T=cartTotals(type==="delivery"),sub=T.sub,fee=T.fee;
@@ -2576,14 +2698,15 @@ function paySheet(){
     const items=ps.lines.map(l=>{const p=prod(l.id);return{id:p.id,n:p.n,e:p.e,q:l.q,p:price(p),cost:p.cost}});
     items.forEach(i=>{const p=prod(i.id);p.st=r2(Math.max(0,p.st-i.q))});
     const inv={id:++S.invNo,t:Date.now(),items,sub:posSub(),disc:ps.disc,total:tot,pay:method,given:method==="cash"?(+given||tot):null,cashPart:method==="cash"?tot:method==="split"?splitCash:0,cashier:S.session.name,synced:S.online,ret:false};
-    S.sales.push(inv);if(!S.online)S.queue.push(inv.id);
+    if(CATON()){inv.no=inv.id;inv.id=newInvId();inv.by=S.session.uid;inv.pend=1;inv.synced=false;S.sales.push(inv);pushSalesNow()}
+    else{S.sales.push(inv);if(!S.online)S.queue.push(inv.id)}
     ps.lines=[];ps.disc=0;closeAll();render();receiptSheet(inv,true);
   };
 }
 function receiptSheet(inv,fresh){
   sheet(`${fresh?`<div class="row" style="margin-bottom:10px"><span style="font-size:26px">✅</span><b class="sp">تم البيع بنجاح${inv.pay==="cash"&&inv.given>inv.total?` • الباقي ${fmt(inv.given-inv.total)}`:""}</b></div>`:""}
   <div class="receipt"><div class="c"><b style="font-size:18px">B&amp;M SUPERMARKET</b><br>سوبر ماركت بي آند إم<br>القاهرة – ت: 0223456789</div><hr>
-  <div class="r"><span>فاتورة: ${inv.id}</span><span>${new Date(inv.t).toLocaleDateString("en-GB")} ${new Date(inv.t).toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit"})}</span></div><div>الكاشير: ${esc(inv.cashier)}</div><hr>
+  <div class="r"><span>فاتورة: ${inv.no||inv.id}</span><span>${new Date(inv.t).toLocaleDateString("en-GB")} ${new Date(inv.t).toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit"})}</span></div><div>الكاشير: ${esc(inv.cashier)}</div><hr>
   ${inv.items.map(i=>`<div>${esc(i.n)}</div><div class="r"><span>${qty(prod(i.id),i.q)} × ${r2(i.p)}</span><span>${r2(i.p*i.q).toFixed(2)}</span></div>`).join("")}<hr>
   <div class="r"><span>المجموع</span><span>${r2(inv.sub).toFixed(2)}</span></div>${inv.disc?`<div class="r"><span>خصم</span><span>-${r2(inv.disc).toFixed(2)}</span></div>`:""}
   <div class="r" style="font-size:16px;font-weight:900"><span>الإجمالي</span><span>${r2(inv.total).toFixed(2)}</span></div>
@@ -2615,7 +2738,9 @@ function orderNext(id){
   const short=o.items.find(i=>{const p=prod(i.id);return p&&p.st<i.q});
   if(o.st===0&&short){const p=prod(short.id);return toast(`⚠️ المخزون مش كفاية: ${p.n} (المتاح ${qty(p,p.st)})`)}
   o.st++;
-  if(o.st===3){o.items.forEach(i=>{const p=prod(i.id);if(p)p.st=r2(Math.max(0,p.st-i.q))});S.sales.push({id:++S.invNo,t:Date.now(),items:o.items.map(i=>Object.assign({cost:(prod(i.id)||{}).cost},i)),sub:o.total,disc:0,total:o.total,pay:o.pay,cashier:"طلب أونلاين "+o.id,synced:true,ret:false,online:o.id})}
+  if(o.st===3){o.items.forEach(i=>{const p=prod(i.id);if(p)p.st=r2(Math.max(0,p.st-i.q))});const inv={id:++S.invNo,t:Date.now(),items:o.items.map(i=>Object.assign({cost:(prod(i.id)||{}).cost},i)),sub:o.total,disc:0,total:o.total,pay:o.pay,cashier:"طلب أونلاين "+o.id,synced:true,ret:false,online:o.id};
+    if(CATON()){inv.no=inv.id;inv.id=newInvId();inv.by=S.session.uid;inv.pend=1;inv.synced=false}
+    S.sales.push(inv);if(inv.pend)pushSalesNow()}
   if(PROD){o.dirty=true;pushOrdersNow()}
   toast(`${o.id}: ${o.type==="pickup"&&o.st===2?"جاهز للاستلام":ST[o.st]}${PROD&&o.st===3&&o.uid?` • +${ordPts(o)} نقطة للعميل`:""}`);render();
 }
@@ -2624,7 +2749,7 @@ function orderNext(id){
 let invF="all",invQ="";
 function aInv(){
   if(R.x==="low"){invF="low";R.x=null}
-  return aTop("المخزون")+`<main class="main"><div class="search"><span>${ic("search")}</span><input id="iq" placeholder="بحث بالاسم أو الباركود" value="${esc(invQ)}" autocomplete="off"></div>
+  return aTop("المخزون")+`<main class="main">${PROD?catCard().replace("margin-top:12px","margin-bottom:10px"):""}<div class="search"><span>${ic("search")}</span><input id="iq" placeholder="بحث بالاسم أو الباركود" value="${esc(invQ)}" autocomplete="off"></div>
   <div class="chips" style="margin:10px 0">${[["all","الكل"],["low","منخفض"],["out","نفد"],["offer","عليه عرض"]].map(([k,n])=>`<button class="chip ${invF===k?"on":""}" data-a="invf" data-v="${k}">${n}</button>`).join("")}</div>
   <div class="grid2" style="margin-bottom:10px"><div class="kpi"><div class="l">قيمة المخزون (تكلفة)</div><div class="v num" style="font-size:18px">${fmt(S.products.reduce((a,p)=>a+p.cost*p.st,0))}</div></div><div class="kpi"><div class="l">عدد الأصناف</div><div class="v num" style="font-size:18px">${S.products.length}</div></div></div>
   <div class="card list" id="il">${invList()}</div>${can("inv")?`<button class="fab" data-a="newprod">+</button>`:""}</main>`;
@@ -2635,7 +2760,7 @@ function invList(){
   return l.map(p=>`<button class="li" data-a="editp" data-v="${p.id}"><span class="ico">${pic(p)}</span><div class="sp" style="min-width:0"><b class="sm">${esc(p.n)}</b><div class="xs muted ltr" style="text-align:right">${p.bc}</div><div class="xs"><b style="color:var(--accent)">${fmt(price(p))}</b>${p.offer?` <s class="muted">${fmt0(p.p)}</s>`:""} <span class="muted">• تكلفة ${fmt(p.cost)}</span></div></div>${stockTag(p)}</button>`).join("")||`<div class="empty">مفيش نتايج</div>`;
 }
 function editProd(id){
-  const p=id?prod(id):{id:0,bc:"",n:"",c:"grocery",p:0,cost:0,e:"🛒",st:0,kg:false,offer:null,min:5};
+  const p=id?prod(id):{id:0,bc:"",n:"",c:"grocery",p:0,cost:0,e:"🛒",st:0,kg:false,offer:null,min:5};const st0=p.st;
   const sold=S.sales.filter(s=>s.t>=startOf(29)&&!s.ret).reduce((a,s)=>a+s.items.filter(i=>i.id===p.id).reduce((b,i)=>b+i.q,0),0);
   const s=sheet(`<h2>${id?"تعديل منتج":"منتج جديد"}</h2><div class="col">
    ${id?`<div class="card row"><span style="font-size:40px">${pic(p)}</span><div class="sp"><b>${esc(p.n)}</b><div class="xs muted">اتباع ${qty(p,r2(sold))} في آخر 30 يوم</div></div>${stockTag(p)}</div>
@@ -2651,11 +2776,12 @@ function editProd(id){
   s.querySelectorAll("[data-adj]").forEach(b=>b.onclick=()=>{const i=s.querySelector("#e_st");i.value=Math.max(0,r2((+i.value||0)+ +b.dataset.adj))});
   s.querySelector("#esave").onclick=()=>{
     const g=k=>{const e=s.querySelector("#e_"+k);return e?e.value:null};
-    if(!id){if(!g("n").trim())return toast("اكتب اسم المنتج");if(g("bc")&&S.products.some(x=>x.bc===g("bc").trim()))return toast("الباركود ده متسجل لمنتج تاني");p.id=Math.max(...S.products.map(x=>x.id))+1;p.n=g("n").trim();p.e=g("e")||"🛒";p.bc=(g("bc")||"").trim()||("BM"+p.id);p.c=g("c");p.kg=!!g("kg");S.products.push(p)}
+    if(!id){if(!g("n").trim())return toast("اكتب اسم المنتج");if(g("bc")&&S.products.some(x=>x.bc===g("bc").trim()))return toast("الباركود ده متسجل لمنتج تاني");p.id=CATON()?Math.max(Math.max(...S.products.map(x=>x.id))+1,Math.floor(Date.now()/1000)):Math.max(...S.products.map(x=>x.id))+1;p.n=g("n").trim();p.e=g("e")||"🛒";p.bc=(g("bc")||"").trim()||("BM"+p.id);p.c=g("c");p.kg=!!g("kg");S.products.push(p)}
     if(id){const bc=(g("bc")||"").trim();if(bc&&bc!==p.bc){if(S.products.some(x=>x.bc===bc&&x.id!==p.id))return toast("الباركود ده متسجل لمنتج تاني");p.bc=bc}}
     p.st=+g("st")||0;p.p=+g("p")||p.p;p.cost=+g("cost")||p.cost;p.offer=+g("off")||null;p.min=+g("min")||0;
     if(p.offer&&p.offer>=p.p)p.offer=null;
-    closeSheet();render();toast("✓ اتحفظ");
+    if(CATON()&&can("inv")){const q=S.cat.pq.find(x=>x.id===p.id),stCh=!id||p.st!==st0;if(q)q.st=q.st||stCh;else S.cat.pq.push({id:p.id,st:stCh});save();pushCatalogNow()}
+    closeSheet();render();toast(CATON()&&!can("inv")?"✓ اتحفظ على الموبايل ده بس":"✓ اتحفظ");
   };
 }
 
@@ -2698,7 +2824,7 @@ function aReports(){
 }
 function aInvoices(){
   const l=S.sales.slice(-40).reverse();
-  return aTop("سجل الفواتير")+`<main class="main">${S.queue.length?`<div class="card sm" style="background:var(--warn-soft);border-color:transparent;margin-bottom:10px">⏳ ${S.queue.length} فاتورة مستنية المزامنة</div>`:""}<div class="card list">${l.map(s=>`<button class="li" data-a="viewinv" data-v="${s.id}"><span class="ico">${s.online?"🛵":s.pay==="cash"?"💵":"💳"}</span><div class="sp sm"><b>#${s.id}</b> ${s.ret?'<span class="tag t-red">مرتجع</span>':""}${!s.synced?'<span class="tag t-gold">غير متزامنة</span>':""}<div class="xs muted">${dt(s.t)} ${tm(s.t)} • ${esc(s.cashier)}</div></div><b class="sm">${fmt(s.total)}</b></button>`).join("")}</div></main>`;
+  return aTop("سجل الفواتير")+`<main class="main">${S.queue.length?`<div class="card sm" style="background:var(--warn-soft);border-color:transparent;margin-bottom:10px">⏳ ${S.queue.length} فاتورة مستنية المزامنة</div>`:""}<div class="card list">${l.map(s=>`<button class="li" data-a="viewinv" data-v="${s.id}"><span class="ico">${s.online?"🛵":s.pay==="cash"?"💵":"💳"}</span><div class="sp sm"><b>#${s.no||s.id}</b> ${s.ret?'<span class="tag t-red">مرتجع</span>':""}${!s.synced?'<span class="tag t-gold">غير متزامنة</span>':""}<div class="xs muted">${dt(s.t)} ${tm(s.t)} • ${esc(s.cashier)}</div></div><b class="sm">${fmt(s.total)}</b></button>`).join("")}</div></main>`;
 }
 function invDetail(id){
   const inv=S.sales.find(s=>s.id==id);
@@ -2706,7 +2832,7 @@ function invDetail(id){
   const sh=$("#ovs").lastElementChild.querySelector(".sheet");
   if(!inv.ret&&can("invoices")){const b=document.createElement("button");b.className="btn red blk";b.style.marginTop="10px";b.textContent="↩️ مرتجع كامل للفاتورة";b.onclick=()=>{
     const s2=sheet(`<h2>تأكيد المرتجع</h2><p>هيتم إرجاع ${fmt(inv.total)} للعميل وإرجاع الأصناف للمخزون.</p><label class="lbl">رقم المدير السري (للعرض: 1234)</label><input id="rp" type="password" inputmode="numeric"><button class="btn red blk" style="margin-top:12px" id="rok">تأكيد المرتجع</button>`);
-    s2.querySelector("#rok").onclick=()=>{if(s2.querySelector("#rp").value!=="1234")return toast("🔒 رقم المدير غلط");inv.ret=true;inv.items.forEach(i=>{const p=prod(i.id);if(p)p.st=r2(p.st+i.q)});closeAll();render();toast("✓ تم المرتجع ورجعت الأصناف للمخزون")};
+    s2.querySelector("#rok").onclick=()=>{if(s2.querySelector("#rp").value!=="1234")return toast("🔒 رقم المدير غلط");inv.ret=true;inv.items.forEach(i=>{const p=prod(i.id);if(p)p.st=r2(p.st+i.q)});if(CATON()&&inv.by){if(!inv.pend)inv.retPend=1;pushSalesNow()}closeAll();render();toast("✓ تم المرتجع ورجعت الأصناف للمخزون")};
   };sh.appendChild(b)}
 }
 function aCustomers(){
@@ -2726,8 +2852,8 @@ function newStaff(){
 function aShift(){
   const sh=S.shift;
   const cashOf=x=>x.cashPart!=null?x.cashPart:x.pay==="cash"?x.total:0;
-  const cashSales=S.sales.filter(s=>s.t>=sh.start&&!s.ret&&!s.online).reduce((a,s)=>a+cashOf(s),0);
-  const visa=S.sales.filter(s=>s.t>=sh.start&&!s.ret&&!s.online).reduce((a,s)=>a+s.total-cashOf(s),0);
+  const cashSales=S.sales.filter(s=>s.t>=sh.start&&!s.ret&&!s.online&&mineSale(s)).reduce((a,s)=>a+cashOf(s),0);
+  const visa=S.sales.filter(s=>s.t>=sh.start&&!s.ret&&!s.online&&mineSale(s)).reduce((a,s)=>a+s.total-cashOf(s),0);
   const exp=sh.float+cashSales+sh.cashIn-sh.cashOut;
   return aTop("الوردية والخزنة")+`<main class="main">${sh.open?`<div class="card"><div class="row"><span class="tag t-green">🟢 الوردية مفتوحة</span><span class="sp"></span><span class="sm muted">من ${tm(sh.start)}</span></div>
    <div style="margin-top:10px"><div class="tot"><span>رصيد افتتاحي</span><b>${fmt(sh.float)}</b></div><div class="tot"><span>مبيعات كاش</span><b>${fmt(cashSales)}</b></div><div class="tot"><span>إيداع / سحب</span><b>${fmt(sh.cashIn-sh.cashOut)}</b></div><div class="tot"><span>مبيعات فيزا</span><b>${fmt(visa)}</b></div><div class="tot big"><span>المتوقع في الدرج</span><span>${fmt(exp)}</span></div></div></div>
@@ -2736,7 +2862,7 @@ function aShift(){
    `<div class="card"><div class="empty" style="padding:10px"><div>💰</div><b>الوردية مقفولة</b></div><label class="lbl">الرصيد الافتتاحي (فكة)</label><input id="float" type="number" value="500"><button class="btn pri blk" style="margin-top:10px" data-a="openshift">فتح وردية جديدة</button></div>`}</main>`;
 }
 function aSettings(){
-  return aTop("الإعدادات")+`<main class="main">${dbCard()}<div class="card col"><b>بيانات المتجر</b><div><label class="lbl">اسم المتجر</label><input value="B&M سوبر ماركت"></div><div><label class="lbl">التليفون</label><input value="0223456789" class="ltr"></div><div><label class="lbl">رسوم التوصيل / حد التوصيل المجاني</label><div class="row"><input value="15"><input value="300"></div></div></div>
+  return aTop("الإعدادات")+`<main class="main">${dbCard()}${catCard()}<div class="card col" style="margin-top:12px"><b>بيانات المتجر</b><div><label class="lbl">اسم المتجر</label><input value="B&M سوبر ماركت"></div><div><label class="lbl">التليفون</label><input value="0223456789" class="ltr"></div><div><label class="lbl">رسوم التوصيل / حد التوصيل المجاني</label><div class="row"><input value="15"><input value="300"></div></div></div>
   <div class="card col" style="margin-top:12px"><b>🖨️ طابعة الفواتير</b><div class="seg"><button class="${S.printer==="58"?"on":""}" data-a="printer" data-v="58">58 مم</button><button class="${S.printer==="80"?"on":""}" data-a="printer" data-v="80">80 مم</button></div><button class="btn" data-a="print">طباعة صفحة تجربة</button></div>
   ${themeCard()}
   <div class="card col" style="margin-top:12px"><b>بيانات العرض</b><p class="sm muted" style="margin:0">رجّع كل البيانات التجريبية زي ما كانت أول مرة.</p><button class="btn red" data-a="reset">إعادة ضبط بيانات العرض</button></div></main>`;
@@ -2888,11 +3014,13 @@ const A={
   delstaff:v=>delStaff(v),
   wheel:()=>wheelSheet(),
   dbsync:()=>syncAccounts(true),
+  catup:()=>uploadCatalog(),
+  catsync:async()=>{toast("⏳ جاري التحديث…");await syncCatalog(true);toast(S.cat.online?"🔄 الأصناف والمخزون اتحدثوا":"📴 مش قادر يوصل للسيرفر")},
   cashio:v=>{const s=sheet(`<h2>${v==="in"?"إيداع نقدية":"سحب / مصروف"}</h2><label class="lbl">المبلغ</label><input id="cv" type="number" inputmode="decimal"><label class="lbl" style="margin-top:8px">السبب</label><input placeholder="${v==="in"?"فكة":"مصاريف نظافة"}"><button class="btn pri blk" style="margin-top:12px" id="cok">حفظ</button>`);s.querySelector("#cok").onclick=()=>{const a=+s.querySelector("#cv").value;if(!a)return;S.shift[v==="in"?"cashIn":"cashOut"]+=a;closeSheet();render();toast("✓ اتسجل")}},
   closeshift:v=>{const c=+$("#counted").value;if(!$("#counted").value)return toast("اكتب النقدية الفعلية");const d=r2(c-+v);S.shift.open=false;render();sheet(`<div class="empty" style="padding:10px 0"><div>📋</div><h2>تقرير قفل الوردية</h2></div><div class="card"><div class="tot"><span>المتوقع</span><b>${fmt(+v)}</b></div><div class="tot"><span>الفعلي</span><b>${fmt(c)}</b></div><div class="tot big"><span>${d===0?"مظبوط ✓":d>0?"زيادة":"عجز"}</span><span style="color:${d<0?"var(--sale)":"var(--accent)"}">${fmt(Math.abs(d))}</span></div></div><button class="btn pri blk" style="margin-top:12px" data-a="print">🖨️ طباعة التقرير</button>`)},
   openshift:()=>{S.shift={open:true,float:+$("#float").value||0,start:Date.now(),cashIn:0,cashOut:0};render();toast("✓ الوردية اتفتحت")},
   printer:v=>{S.printer=v;render()},
-  reset:()=>{if(!can("settings"))return toast("🔒 مش مسموح لصلاحيتك");const s=sheet(`<h2>إعادة ضبط البيانات؟</h2><p class="muted">كل التعديلات هتتمسح وترجع البيانات التجريبية الأصلية.</p><button class="btn red blk" id="rk">أيوه، رجّعها</button>`);s.querySelector("#rk").onclick=()=>{const th=S.theme;S=seed();S.theme=th;closeAll();R={tab:"login"};hist.length=0;render();toast("✓ البيانات رجعت زي الأول")}}
+  reset:()=>{if(!can("settings"))return toast("🔒 مش مسموح لصلاحيتك");const s=sheet(`<h2>إعادة ضبط البيانات؟</h2><p class="muted">كل التعديلات هتتمسح وترجع البيانات التجريبية الأصلية.</p><button class="btn red blk" id="rk">أيوه، رجّعها</button>`);s.querySelector("#rk").onclick=()=>{const th=S.theme;S=seed();S.cat={v:[0,0,0],last:0,online:false,pq:[],salesU:0,clean:1};S.theme=th;closeAll();R={tab:"login"};hist.length=0;render();toast("✓ البيانات رجعت زي الأول")}}
 };
 document.addEventListener("click",e=>{
   const b=e.target.closest("[data-a]");if(!b)return;
@@ -2917,6 +3045,8 @@ syncAccounts();
 if(PROD&&!S.session)checkOwner();
 setTimeout(()=>checkUpdate(false),4000);
 setInterval(()=>{if(PROD&&S.session&&!document.hidden&&navigator.onLine!==false)syncAccounts()},30000); /* new orders / status updates */
+if(PROD&&!S.session)syncCatalog(true);
+setInterval(()=>{if(PROD&&!S.session&&!document.hidden)syncCatalog().then(c=>{if(c&&!$("#ovs").children.length)render()})},12e4); /* prices for guests */
 document.addEventListener("visibilitychange",()=>{if(!document.hidden)syncAccounts()});
 const _t0=Date.now();Promise.race([document.fonts&&document.fonts.ready||Promise.resolve(),new Promise(r=>setTimeout(r,2500))]).then(()=>setTimeout(()=>{const s=$("#splash");s.classList.add("done");s.style.opacity=0;s.style.transform="scale(1.08)";s.style.transition="opacity .45s,transform .45s";setTimeout(()=>s.remove(),450)},Math.max(0,1900-(Date.now()-_t0))));
 </script>
