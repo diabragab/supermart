@@ -2496,7 +2496,7 @@ function checkoutSheet(){
   const s=sheet(`<h2>إتمام الطلب</h2><div class="col">
    <div><span class="lbl">طريقة الاستلام</span><div class="seg" id="ty"><button class="on" data-t="delivery">🛵 توصيل للبيت</button><button data-t="pickup">🏪 استلام من الفرع</button></div></div>
    <div id="ad"><span class="lbl">عنوان التوصيل</span><div class="col">${c.addr.map((a,i)=>`<button class="opt ${i?"":"on"}" data-ad="${i}">📍 <span class="sm">${esc(a)}</span></button>`).join("")}</div></div>
-   <div><span class="lbl">طريقة الدفع</span><div class="col"><button class="opt on" data-p="cash">💵 <span>كاش عند الاستلام</span></button><button class="opt" data-p="visa">💳 <span>فيزا عند الاستلام</span></button>${PROD&&S.shopSet&&S.shopSet.instapay?`<button class="opt" data-p="instapay">📲 <span>تحويل إنستاباي (تحوّل وتبعت رقم العملية)</span></button>`:""}</div></div>
+   <div><span class="lbl">طريقة الدفع</span><div class="col"><button class="opt on" data-p="cash">💵 <span>كاش عند الاستلام</span></button>${PROD&&S.shopSet&&S.shopSet.instapay?`<button class="opt" data-p="instapay">📲 <span>تحويل إنستاباي (تحوّل وتبعت رقم العملية)</span></button>`:""}</div></div>
    <div><span class="lbl">ملاحظات (اختياري)</span><input id="note" placeholder="مثلاً: رن الجرس مرتين"></div>
    <div class="card" id="sum"></div>
    <button class="btn pri blk" id="place">تأكيد الطلب</button></div>`);
