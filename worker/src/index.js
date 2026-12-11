@@ -59,6 +59,22 @@ async function pwOk(stored, pw, env) {
   return diff === 0;
 }
 
+/* accounts moved from Firebase keep their old password: it is checked once with Firebase Auth, then hashed here */
+async function firebasePwOk(email, pw, env) {
+  if (!email || !pw || !env.FB_API_KEY) return false;
+  const r = await fetch("https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=" + encodeURIComponent(env.FB_API_KEY), {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email, password: pw, returnSecureToken: false }) });
+  return r.ok;
+}
+async function checkPw(row, pw, env) {
+  if (row.pw) return pwOk(row.pw, pw, env);
+  if (row.fbe && (await firebasePwOk(row.fbe, pw, env))) {
+    await env.DB.prepare("UPDATE users SET pw = ?, fbe = NULL WHERE uid = ?").bind(await hashPw(pw, env), row.uid).run();
+    return true;
+  }
+  return false;
+}
+
 /* public view of a user row */
 function pubUser(r) {
   if (!r) return null;
@@ -68,7 +84,7 @@ function pubUser(r) {
   if (r.u) o.u = r.u;
   if (r.email) o.email = r.email;
   if (r.gsub) o.google = true;
-  if (r.pw) o.hasPw = true;
+  if (r.pw || r.fbe) o.hasPw = true;
   return o;
 }
 const isStaff = (u) => u && STAFF.includes(u.role);
@@ -227,8 +243,8 @@ on("POST", "/auth/login", async (c) => {
       ? await c.env.DB.prepare("SELECT * FROM users WHERE email = ?").bind(id).first()
       : await c.env.DB.prepare("SELECT * FROM users WHERE u = ?").bind(id).first();
   if (!row || row.role === "deleted") { await wrongTry(c.env, key); fail(400, "INVALID_LOGIN_CREDENTIALS"); }
-  if (!row.pw && row.gsub) fail(400, "USE_GOOGLE");
-  if (!(await pwOk(row.pw, pw, c.env))) { await wrongTry(c.env, key); fail(400, "INVALID_LOGIN_CREDENTIALS"); }
+  if (!row.pw && !row.fbe && row.gsub) fail(400, "USE_GOOGLE");
+  if (!(await checkPw(row, pw, c.env))) { await wrongTry(c.env, key); fail(400, "INVALID_LOGIN_CREDENTIALS"); }
   return signedIn(c.env, row);
 });
 
@@ -280,7 +296,7 @@ on("PATCH", "/me", async (c) => {
 
 on("POST", "/me/password", async (c) => {
   const b = await body(c.req);
-  if (c.user.pw && !(await pwOk(c.user.pw, String(b.old || ""), c.env))) fail(400, "INVALID_PASSWORD");
+  if ((c.user.pw || c.user.fbe) && !(await checkPw(c.user, String(b.old || ""), c.env))) fail(400, "INVALID_PASSWORD");
   const pw = String(b.password || "");
   if (pw.length < (c.user.role === "owner" ? 8 : 6)) fail(400, "WEAK_PASSWORD");
   await c.env.DB.prepare("UPDATE users SET pw = ? WHERE uid = ?").bind(await hashPw(pw, c.env), c.user.uid).run();
@@ -291,7 +307,7 @@ on("POST", "/me/password", async (c) => {
 on("POST", "/me/delete", async (c) => {
   const b = await body(c.req), u = c.user;
   if (u.role !== "customer") fail(403, "PERMISSION_DENIED");
-  if (u.pw) { if (!(await pwOk(u.pw, String(b.password || ""), c.env))) fail(400, "INVALID_PASSWORD"); }
+  if (u.pw || u.fbe) { if (!(await checkPw(u, String(b.password || ""), c.env))) fail(400, "INVALID_PASSWORD"); }
   else { const g = await verifyGoogle(b.idToken, c.env); if (g.sub !== u.gsub) fail(400, "WRONG_ACCOUNT"); }
   await deleteUser(c.env, u.uid);
   return json({ ok: true });
@@ -300,7 +316,7 @@ on("POST", "/me/delete", async (c) => {
 async function deleteUser(env, uid) {
   await env.DB.batch([
     env.DB.prepare(BUMP),
-    env.DB.prepare(`UPDATE users SET role = 'deleted', name = '', u = NULL, phone = NULL, email = NULL, gsub = NULL, addr = '[]', pts = 0, pw = NULL, upd = ${SEQ} WHERE uid = ?`).bind(uid),
+    env.DB.prepare(`UPDATE users SET role = 'deleted', name = '', u = NULL, phone = NULL, email = NULL, gsub = NULL, addr = '[]', pts = 0, pw = NULL, fbe = NULL, upd = ${SEQ} WHERE uid = ?`).bind(uid),
     env.DB.prepare("DELETE FROM sessions WHERE uid = ?").bind(uid),
     env.DB.prepare("DELETE FROM creds WHERE uid = ?").bind(uid),
   ]);
@@ -337,7 +353,7 @@ on("PATCH", "/users/:uid", async (c) => {
   const pw = b.password ? String(b.password) : null;
   if (pw && pw.length < 6) fail(400, "WEAK_PASSWORD");
   const q = [c.env.DB.prepare(BUMP),
-    c.env.DB.prepare(`UPDATE users SET name = ?, role = ?, pw = COALESCE(?, pw), upd = ${SEQ} WHERE uid = ?`).bind(name, role, pw ? await hashPw(pw, c.env) : null, t.uid)];
+    c.env.DB.prepare(`UPDATE users SET name = ?, role = ?, pw = COALESCE(?, pw), fbe = CASE WHEN ? IS NULL THEN fbe ELSE NULL END, upd = ${SEQ} WHERE uid = ?`).bind(name, role, pw ? await hashPw(pw, c.env) : null, pw, t.uid)];
   if (pw || role !== t.role) q.push(c.env.DB.prepare("DELETE FROM sessions WHERE uid = ? AND uid != ?").bind(t.uid, c.user.uid));
   await c.env.DB.batch(q);
   return json({ ok: true });
