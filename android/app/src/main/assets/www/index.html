@@ -1732,7 +1732,38 @@ const ROLES={owner:"المالك",manager:"مدير الفرع",cashier:"كاش�
 
 /* product photos bundled in img/p/<id>.webp (see img/p/CREDITS.txt); others show their emoji */
 const IMG=new Set([1005,1006,1008,1010,1011,1012,1013,1014,1015,1018,1019,1020,1021,1022,1025,1031,1034,1035,1036,1037,1038,1040,1042,1044,1045,1046,1047,1048,1049,1051,1053,1054,1055,1056,1058,1059,1060,1061,1062,1064,1065,1066,1067,1069,1070,1071,1072,1073,1074,1075,1076,1077,1080,1081,1082,1084,1085,1086,1087,1089,1090,1091,1092,1093,1094,1095,1096,1097,1098,1099,1100,1101,1102,1103,1104,1105,1106,1107,1108,1109,1112,1113,1118,1121,1122,1123,1124,1125,1128,1129,1130,1131,1133,1134,1135,1137,1139,1140,1141,1142,1143,1144,1145,1146,1147,1148,1149,1150,1152,1154,1155,1156,1157,1158,1160,1161,1162,1166,1167,1171,1173,1174,1175,1176,1177,1178,1179,1180,1181,1182,1183,1184,1185,1187,1188,1189,1190,1191,1192,1193,1194,1198,1199,1200,1201,1202,1203,1204,1205,1206,1209,1210,1211,1212,1214,1215,1218,1219,1220,1221,1222,1223,1224,1225,1226,1227,1228,1229,1230,1231,1233,1234,1236,1237,1239,1241,1245,1246,1249,1250,1251,1252,1257,1258,1260,1263,1277,1278,2002,2003,2005,2006,2007,2010,2016,2017,2018,2021,2023,2027,2031,2035,2037,2038,2042,2044,2047,2048,2051,2052,2054,2056,2057,2058,2059,2060,2063,2065,2066,2067,2068,2075,2077,2079,2080,2088,2090,2093,2094,2096,2100,2101,2107,2111,2115,2120,2125,2134,2137,2140,2142,2146,2148,2149,2159,2165,2169,2178,2195,2205,2227,2241,2243,2254,2263,2264,2265,2291,2325,2330,2345,2349,2358,2366,2369,2372,2375,2379,2388,2392,2393,2405,2408,2410,2415,2436,2442,2448,2459,2465,2481,2492,2508,2512,2525,2532,2556,2558,2565,2566,2568,2570,2581,2597,2599,2601,2602,2603,2607,2610,2614,2620,2623,2624,2631,2633,2634,2642,2652,2655,2656,2662,2668,2669,2675,2677,2678,2680,2683,2684,2687,2689,2690,2693,2694,2696,2697,2700,2701,2707,2708,2709,2712,2713,2715,2717,2718,2719,2720,2721,2722,2726,2732,2733,2735,2737,2738,2739,2743,2746,2747,2748,2749,2751,2754,2758,2759,2763,2764,2767,2769,2771,2773,2775,2787,2790,2822,2824,2828,2831,2832,2833,2834,2837,2838,2840,2841,2842,2843,2845,2846,2848,2849,2852,2853,2857,2859,2860,2862,2868,2878,2879,2885,2889,2890,2893,2895,2898,2903,2904,2908,2910,2912,2913,2916,2919,2922,2923,2924,2925,2929,2932,2933,2935,2938,2942,2943,2946,2948,2949,2950,2954,2958,2964,2966,2967,2969,2970,2972,2976,2977,2981,2982,2984,2985,2986,2990,2991,2992]);
-function pic(p){if(!p)return"";return IMG.has(p.id)?`<img class="pi" src="img/p/${p.id}.webp" alt="" loading="lazy" decoding="async">`:p.e}
+/* product photos: bundled ones in img/p/, or a photo the store took (p.iv = its version; -1 = photo removed).
+   Store photos live in Firestore pimg/p<id> as a small data URL and are kept on the phone in IndexedDB,
+   so each phone downloads a photo once and again only when it changes. */
+const IMGC={},IMGQ=[],IMGW=new Set();let imgRun=0,imgDB=null;
+const imgTag=u=>`<img class="pi" src="${u}" alt="" loading="lazy" decoding="async">`;
+function idb(){if(!imgDB)imgDB=new Promise(res=>{try{const r=indexedDB.open("bm_img",1);r.onupgradeneeded=()=>r.result.createObjectStore("i");r.onsuccess=()=>res(r.result);r.onerror=()=>res(null)}catch(e){res(null)}});return imgDB}
+async function idbGet(k){const d=await idb();if(!d)return null;return new Promise(res=>{try{const q=d.transaction("i").objectStore("i").get(k);q.onsuccess=()=>res(q.result||null);q.onerror=()=>res(null)}catch(e){res(null)}})}
+async function idbPut(k,v){const d=await idb();if(!d)return;try{d.transaction("i","readwrite").objectStore("i").put(v,k)}catch(e){}}
+function d2url(d){try{const b=atob(d.slice(d.indexOf(",")+1)),a=new Uint8Array(b.length);for(let i=0;i<b.length;i++)a[i]=b.charCodeAt(i);return URL.createObjectURL(new Blob([a],{type:d.slice(5,d.indexOf(";"))}))}catch(e){return d}}
+function setImg(id,iv,d){const o=IMGC[id];if(o&&o.u.startsWith("blob:"))URL.revokeObjectURL(o.u);IMGC[id]={iv,u:d2url(d)};
+  document.querySelectorAll(`[data-pimg="${id}"]`).forEach(el=>{el.outerHTML=imgTag(IMGC[id].u)})}
+function pic(p){if(!p)return"";
+  const own=IMG.has(p.id)&&p.iv!==-1?imgTag(`img/p/${p.id}.webp`):p.e;
+  if(!(p.iv>0))return own;
+  const c=IMGC[p.id];if(c&&c.iv===p.iv)return imgTag(c.u);
+  const k=p.id+":"+p.iv;if(!IMGW.has(k)){IMGW.add(k);IMGQ.push([p.id,p.iv]);setTimeout(imgPump,0)}
+  return `<span data-pimg="${p.id}">${own}</span>`}
+function imgPump(){while(imgRun<4&&IMGQ.length){const [id,iv]=IMGQ.shift();imgRun++;loadImg(id,iv).catch(()=>{}).finally(()=>{imgRun--;imgPump()})}}
+async function loadImg(id,iv){
+  let c=await idbGet(id);
+  if(!c||c.iv<iv){
+    if(typeof PROD==="undefined"||!PROD){IMGW.delete(id+":"+iv);return}
+    let d;try{d=await dbGet("pimg","p"+id)}catch(e){IMGW.delete(id+":"+iv);return} /* offline: try again on a later screen */
+    if(!d||!d.d)return;c={iv:Math.max(+d.v||0,iv),d:d.d};idbPut(id,c)}
+  setImg(id,iv,c.d)}
+/* shrink a camera / gallery photo to at most 480px, as webp (or jpeg) under ~180 KB */
+function shrinkImg(file,max){max=max||480;return new Promise((res,rej)=>{const u=URL.createObjectURL(file),im=new Image();
+  im.onload=()=>{const k=Math.min(1,max/Math.max(im.width,im.height)),w=Math.max(1,Math.round(im.width*k)),h=Math.max(1,Math.round(im.height*k)),cv=document.createElement("canvas");cv.width=w;cv.height=h;
+    const x=cv.getContext("2d");x.fillStyle="#fff";x.fillRect(0,0,w,h);x.drawImage(im,0,0,w,h);URL.revokeObjectURL(u);
+    let t="image/webp",d=cv.toDataURL(t,.78);if(!d.startsWith("data:image/webp")){t="image/jpeg";d=cv.toDataURL(t,.78)}
+    for(let q=.6;d.length>180000&&q>.2;q-=.15)d=cv.toDataURL(t,q);res(d)};
+  im.onerror=()=>{URL.revokeObjectURL(u);rej(new Error("bad image"))};im.src=u})}
 function rng(s){return()=>{s=(s*1664525+1013904223)%4294967296;return s/4294967296}}
 const CATALOG_V=4; /* bump when SEED_P changes so installed apps get the new catalog */
 function seedProducts(){return SEED_P.map(a=>({id:a[0],bc:a[1],n:a[2],c:a[3],p:a[4],cost:a[5],e:a[6],st:a[7],kg:!!a[8],offer:OFFERS[a[0]]||null,min:5}))}
@@ -1814,6 +1845,12 @@ const fmt=v=>{v=r2(v);return (Number.isInteger(v)?v.toLocaleString("en-US"):v.to
 const fmt0=v=>Math.round(v).toLocaleString("en-US");
 const prod=id=>S.products.find(p=>p.id==id);
 const price=p=>p.offer||p.p;
+/* p.h = [[time of change, shelf price before it], …] (last 6 changes). priceAt = the shelf price at time t */
+const priceAt=(p,t)=>{const n=(p.h||[]).filter(e=>e[0]>t).sort((a,b)=>a[0]-b[0])[0];return n?+n[1]:price(p)};
+/* an online order is fine if each item has the price it had when the order was sent,
+   or a price that changed less than 15 minutes before (the customer's screen may not have refreshed yet) */
+const okPrice=(p,i,t)=>{const v=r2(i.p);return v===r2(priceAt(p,t))||(p.h||[]).some(e=>e[0]<=t&&e[0]>t-9e5&&r2(e[1])===v)};
+const ordBad=o=>o.items.filter(i=>{const p=prod(i.id);return p&&!okPrice(p,i,o.u||o.t)});
 const qty=(p,q)=>p&&p.kg?(+q).toFixed(3).replace(/0+$/,"").replace(/\.$/,"")+" كجم":q;
 const tm=t=>new Date(t).toLocaleTimeString("ar-EG",{hour:"numeric",minute:"2-digit"});
 const dt=t=>new Date(t).toLocaleDateString("ar-EG",{weekday:"short",day:"numeric",month:"short"});
@@ -1948,7 +1985,10 @@ async function pushOrdersProd(){
   let lost=0;
   for(const o of S.orders.filter(x=>x.pending||x.dirty)){
     try{
-      if(o.pending){await dbPut("orders",o.id,ordDoc(o));delete o.pending}
+      if(o.pending){
+        try{await dbCommitRaw([{update:Object.assign({name:FS_BASE()+"/orders/"+o.id},toF(ordDoc(o))),currentDocument:{exists:false},updateTransforms:[{fieldPath:"u",setToServerValue:"REQUEST_TIME"}]}])}
+        catch(e){if(!errIs(e,"ALREADY_EXISTS","FAILED_PRECONDITION"))throw e} /* an earlier try went through */
+        delete o.pending}
       if(o.dirty){
         if(isStaff()&&o.st===3&&!o.ptsGiven&&o.uid){
           await dbCommitRaw([{update:Object.assign({name:FS_BASE()+"/orders/"+o.id},toF({st:3,ptsGiven:true})),updateMask:{fieldPaths:["st","ptsGiven"]},currentDocument:{exists:true}},
@@ -1974,7 +2014,7 @@ async function syncOrdersProd(){
    sales/{id}    one doc per invoice (cashier sale or delivered online order); u = server time of the last change
    Products go to chunk (id % 3). The owner uploads the built-in catalog once from Settings. */
 const NCH=3,chOf=id=>Math.abs(+id)%NCH,pk=id=>"p"+id;
-const catDoc=p=>JSON.stringify({bc:p.bc,n:p.n,c:p.c,p:p.p,offer:p.offer||null,e:p.e,kg:!!p.kg,min:p.min||0});
+const catDoc=p=>JSON.stringify({bc:p.bc,n:p.n,c:p.c,p:p.p,offer:p.offer||null,e:p.e,kg:!!p.kg,min:p.min||0,iv:p.iv||0,h:p.h||[]});
 const fVal=v=>Number.isInteger(v)?{integerValue:String(v)}:{doubleValue:v};
 const canCost=()=>isStaff()&&["owner","manager","inventory","accountant"].includes(S.session.role);
 const canAllSales=()=>isStaff()&&["owner","manager","accountant"].includes(S.session.role);
@@ -2060,7 +2100,7 @@ async function syncCatalog(force){
         if(d)for(const f in d){if(f[0]!=="p")continue;const id=+f.slice(1);if(!id||edit.has(id))continue;
           let o;try{o=JSON.parse(d[f])}catch(e){continue}
           let p=prod(id);if(!p){p={id,st:0,cost:0};S.products.push(p)}
-          Object.assign(p,{bc:o.bc,n:o.n,c:o.c,p:+o.p,offer:o.offer?+o.offer:null,e:o.e,kg:!!o.kg,min:+o.min||0});
+          Object.assign(p,{bc:o.bc,n:o.n,c:o.c,p:+o.p,offer:o.offer?+o.offer:null,e:o.e,kg:!!o.kg,min:+o.min||0,iv:+o.iv||0,h:Array.isArray(o.h)?o.h:[]});
           if(cs&&cs[f]!=null)p.cost=+cs[f]}
         S.cat.v[k]=v;ch=true}
       if(S.session&&S.auth){if(await syncStock())ch=true;if(await pullSalesProd())ch=true}
@@ -2070,6 +2110,15 @@ async function syncCatalog(force){
   if(ch&&S.session&&!$("#ovs").children.length)render();
   return ch;
 }
+async function uploadImg(p,d){
+  const iv=d?Date.now():-1,old=p.iv;p.iv=iv;
+  if(CATON()&&can("inv")){const k=chOf(p.id),f=pk(p.id),doc=FS_BASE()+"/pimg/p"+p.id;
+    try{await dbCommitRaw([d?{update:{name:doc,fields:{d:{stringValue:d},v:fVal(iv)}}}:{delete:doc},
+      {update:{name:FS_BASE()+"/catalog/c"+k,fields:{[f]:{stringValue:catDoc(p)}}},updateMask:{fieldPaths:[f]}},
+      {transform:{document:FS_BASE()+"/catalog/meta",fieldTransforms:[{fieldPath:"v"+k,increment:{integerValue:"1"}}]}}],30000)}
+    catch(e){p.iv=old;save();throw e}}
+  if(d){idbPut(p.id,{iv,d});setImg(p.id,iv,d)}
+  save()}
 async function pushCatalogNow(){if(!CATON())return;try{await pushCatalogProd()}catch(e){}save()}
 async function pushSalesNow(){if(!CATON())return;try{await pushSalesProd()}catch(e){}save()}
 /* one time, by the owner: put the catalog, buying prices and current stock online */
@@ -2096,6 +2145,7 @@ const BLD=window.BM_BUILD||{n:0,ch:""};
 const NOSALE=["tobacco"];
 const noSale=p=>!!p&&NOSALE.includes(p.c);
 if(Array.isArray(S.cart))S.cart=S.cart.filter(l=>!noSale(S.products.find(x=>x.id===l.id)));
+if(Array.isArray(S.cart))S.cart.forEach(l=>{if(l.pa==null){const p=S.products.find(x=>x.id===l.id);if(p)l.pa=price(p)}});
 const cCats=()=>CATS.filter(c=>!NOSALE.includes(c[0]));
 const cProds=()=>NOSALE.length?S.products.filter(p=>!NOSALE.includes(p.c)):S.products;
 async function checkUpdate(manual){
@@ -2446,7 +2496,7 @@ function prodSheet(id){if(!isStaff()&&noSale(prod(id)))return;
   s.querySelectorAll("[data-q]").forEach(b=>b.onclick=()=>{q=Math.max(step,r2(q+(b.dataset.q==="+"?step:-step)));s.querySelector("#pq").textContent=qty(p,q);s.querySelector("#pt").textContent=fmt(price(p)*q)});
   const a=s.querySelector("#padd");if(a)a.onclick=()=>{const r=s.querySelector(".sheet>div:nth-child(2)").getBoundingClientRect();if(addCart(p.id,q)!==false){closeSheet();flyToCart(p.e,r)}};
 }
-function addCart(id,q){const p=prod(id);if(noSale(p))return false;q=q||(p.kg?1:1);const l=S.cart.find(x=>x.id===id);const cur=l?l.q:0;if(cur+q>p.st){toast(`⚠️ المتاح من ${p.n}: ${qty(p,p.st)} بس`);return false}if(l)l.q=r2(l.q+q);else S.cart.push({id,q});vib();save();if(R.tab==="cart")render();else updCartBadges();toast(`✓ اتضاف للسلة: ${p.n}`)}
+function addCart(id,q){const p=prod(id);if(noSale(p))return false;q=q||(p.kg?1:1);const l=S.cart.find(x=>x.id===id);const cur=l?l.q:0;if(cur+q>p.st){toast(`⚠️ المتاح من ${p.n}: ${qty(p,p.st)} بس`);return false}if(l)l.q=r2(l.q+q);else S.cart.push({id,q,pa:price(p)});vib();save();if(R.tab==="cart")render();else updCartBadges();toast(`✓ اتضاف للسلة: ${p.n}`)}
 function updCartBadges(){const n=cartCount();document.querySelectorAll('[data-a=tab][data-v=cart]').forEach(b=>{let d=b.querySelector(".dot");if(!n){if(d)d.remove();return}if(!d){d=document.createElement("i");d.className="dot";b.appendChild(d)}d.textContent=n})}
 function couponDisc(sub){const c=S.coupon;if(!c)return 0;if(c.t==="pct")return r2(Math.min(sub*c.v/100,100));if(c.t==="amt")return sub>=(c.min||150)?Math.min(c.v,sub):0;return 0}
 function cartTotals(delivery){const sub=cartSub();let fee=delivery&&sub<300?15:0;if(S.coupon&&S.coupon.t==="ship")fee=0;const disc=couponDisc(sub);return{sub,fee,disc,total:r2(Math.max(0,sub+fee-disc))}}
@@ -2455,12 +2505,21 @@ function custCart(){
   if(!S.cart.length)return topbar("السلة")+`<main class="main"><div class="empty"><div>🛒</div><b>السلة فاضية</b><p>ابدأ التسوق وضيف منتجاتك</p><button class="btn pri" data-a="tab" data-v="home">تسوق دلوقتي</button></div></main>`;
   const sub=cartSub(),fee=sub>=300?0:15;
   return topbar(`السلة (${cartCount()})`,{right:`<button class="ib" data-a="clearcart">${ic("trash")}</button>`})+`<main class="main">
-   <div class="card list">${S.cart.map((l,i)=>{const p=prod(l.id);return `<div class="li"><span class="ico">${pic(p)}</span><div class="sp" style="min-width:0"><b class="sm">${esc(p.n)}</b><div class="xs muted">${fmt(price(p))} ${p.kg?"/ كجم":""}</div><b style="color:var(--accent)">${fmt(price(p)*l.q)}</b></div><div class="step"><button data-a="cq" data-v="${i}" data-x="1">+</button><b class="sm">${qty(p,l.q)}</b><button data-a="cq" data-v="${i}" data-x="-1">−</button></div></div>`}).join("")}</div>
+   ${cartChanged().length?`<div class="card sm" style="margin-bottom:10px;background:var(--warn-soft);border-color:transparent">⚠️ المحل غيّر سعر ${cartChanged().length===1?"منتج":cartChanged().length+" منتجات"} في سلتك من ساعة ما ضفتها. الإجمالي تحت محسوب بالسعر الجديد، وهتأكده قبل ما تبعت الطلب.</div>`:""}
+   <div class="card list">${S.cart.map((l,i)=>{const p=prod(l.id);const chg=l.pa!=null&&r2(l.pa)!==r2(price(p));return `<div class="li"><span class="ico">${pic(p)}</span><div class="sp" style="min-width:0"><b class="sm">${esc(p.n)}</b><div class="xs muted">${fmt(price(p))} ${p.kg?"/ كجم":""}${chg?` <s>${fmt(l.pa)}</s> <span class="tag ${price(p)>l.pa?"t-red":"t-green"}">${price(p)>l.pa?"⬆️ السعر زاد":"⬇️ السعر نزل"}</span>`:""}</div><b style="color:var(--accent)">${fmt(price(p)*l.q)}</b></div><div class="step"><button data-a="cq" data-v="${i}" data-x="1">+</button><b class="sm">${qty(p,l.q)}</b><button data-a="cq" data-v="${i}" data-x="-1">−</button></div></div>`}).join("")}</div>
    ${sub<300?`<div class="card sm" style="margin-top:10px;background:var(--gold-soft);border-color:transparent">🛵 ضيف بـ <b>${fmt(300-sub)}</b> كمان وخد التوصيل مجاناً</div>`:`<div class="card sm" style="margin-top:10px;background:var(--soft);border-color:transparent">🎉 طلبك له توصيل مجاني</div>`}
    ${S.coupon?`<div class="coupon" style="margin-top:10px"><span style="font-size:24px">🎟️</span><div class="sp sm"><b>كوبون العجلة: ${esc(S.coupon.l)}</b><div class="xs muted">اتطبق على طلبك</div></div></div>`:spunToday()?"":`<button class="coupon" style="margin-top:10px;width:100%;text-align:start" data-a="wheel"><span style="font-size:24px">🎡</span><div class="sp sm"><b>لف العجلة واكسب خصم على الطلب ده!</b></div><span class="link">لف ←</span></button>`}
    <div class="card" style="margin-top:10px">${totalsHTML(cartTotals(true))}</div>
    <button class="btn pri blk" style="margin-top:14px" data-a="checkout">إتمام الطلب ←</button></main>`;
 }
+const cartChanged=()=>S.cart.filter(l=>{const p=prod(l.id);return p&&l.pa!=null&&r2(l.pa)!==r2(price(p))});
+/* before an order goes out: fetch the newest prices; if any changed since the customer added the item, show old → new and ask */
+function confirmPrices(dl){return new Promise(res=>{const ch=cartChanged();if(!ch.length)return res(true);
+  const s=sheet(`<h2>⚠️ الأسعار اتغيرت</h2><p class="sm muted">المحل غيّر سعر المنتجات دي من ساعة ما ضفتها للسلة:</p><div class="card list">${ch.map(l=>{const p=prod(l.id);return `<div class="li"><span class="ico">${pic(p)}</span><div class="sp sm"><b>${esc(p.n)}</b><div class="xs"><s class="muted">${fmt(l.pa)}</s> ← <b style="color:${price(p)>l.pa?"var(--sale)":"var(--accent)"}">${fmt(price(p))}</b></div></div></div>`}).join("")}</div>
+   <div class="card" style="margin-top:10px">${totalsHTML(cartTotals(dl))}</div>
+   <button class="btn pri blk" style="margin-top:12px" id="pok">موافق، كمّل بالأسعار الجديدة</button><button class="btn blk" style="margin-top:8px" id="pno">ارجع للسلة</button>`);
+  s.querySelector("#pok").onclick=()=>{ch.forEach(l=>l.pa=price(prod(l.id)));save();closeSheet();res(true)};
+  s.querySelector("#pno").onclick=()=>{closeAll();res(false);if(R.tab==="cart")render()}})}
 function checkoutSheet(){
   if(!me()){R.after="cart";toast("سجّل دخولك الأول عشان تكمل الطلب");guest=false;S.session=null;R={tab:"login",after:"cart"};render();return}
   const c=me();let type="delivery",pay="cash",addr=0;
@@ -2478,14 +2537,16 @@ function checkoutSheet(){
   upd();
   s.querySelector("#place").onclick=async()=>{
     if(type==="delivery"&&!c.addr.length){closeAll();go("profile");return toast("📍 ضيف عنوان التوصيل الأول")}
+    if(PROD){const b=s.querySelector("#place");b.disabled=true;try{await syncCatalog(true)}catch(e){}b.disabled=false}
     if(CATON()){try{await syncStock()}catch(e){}}
+    if(!(await confirmPrices(type==="delivery")))return;
     const short=S.cart.find(l=>l.q>prod(l.id).st);if(short){const p=prod(short.id);return toast(`⚠️ المتاح من ${p.n}: ${qty(p,p.st)} بس – عدّل السلة`)}
     const items=S.cart.map(l=>{const p=prod(l.id);return{id:p.id,n:p.n,e:p.e,q:l.q,p:price(p)}});
     const T=cartTotals(type==="delivery"),sub=T.sub,fee=T.fee;
     const o={id:PROD?newOrderId():"BM-"+(++S.ordNo),t:Date.now(),phone:c.phone,name:c.name,addr:type==="delivery"?c.addr[addr]:"استلام من الفرع",type,pay,items,sub,fee,disc:T.disc,coupon:S.coupon?S.coupon.l:null,total:T.total,st:0,note:s.querySelector("#note").value};
     if(PROD){o.uid=c.uid;o.bonus=Math.min(100,S.pendingBonus||0);S.pendingBonus=0;o.pending=true}
     S.orders.push(o);S.cart=[];S.coupon=null;if(PROD)pushOrdersNow();else{c.pts+=Math.floor(o.total/10);markDirty(c)}closeAll();hist.length=0;R={tab:"orders"};render();
-    confetti();const d=sheet(`<div class="empty" style="padding:20px 0"><div style="animation:pop .6s cubic-bezier(.2,.8,.3,1.5)">🎉</div><h2>تم استلام طلبك!</h2><p class="muted">رقم الطلب <b class="ltr">${o.id}</b><br>هنكلمك قريب لتأكيد الطلب.<br>${PROD?`هتكسب <b>${ordPts(o)}</b> نقطة 🎁 أول ما الطلب يوصلك`:`كسبت <b>${Math.floor(o.total/10)}</b> نقطة 🎁`}</p><button class="btn pri blk" data-a="vieworder" data-v="${o.id}">تابع الطلب</button></div>`);
+    confetti();const d=sheet(`<div class="empty" style="padding:20px 0"><div style="animation:pop .6s cubic-bezier(.2,.8,.3,1.5)">🎉</div><h2>تم استلام طلبك!</h2><p class="muted">رقم الطلب <b class="ltr">${o.id}</b><br>هنكلمك قريب لتأكيد الطلب.<br>🔒 الأسعار ثابتة على سعر النهارده حتى لو المحل غيرها قبل ما تدفع.<br>${PROD?`هتكسب <b>${ordPts(o)}</b> نقطة 🎁 أول ما الطلب يوصلك`:`كسبت <b>${Math.floor(o.total/10)}</b> نقطة 🎁`}</p><button class="btn pri blk" data-a="vieworder" data-v="${o.id}">تابع الطلب</button></div>`);
   };
 }
 function custOrders(){
@@ -2730,6 +2791,7 @@ function aOrders(){
    <div class="row sm" style="margin-top:6px"><b>${esc(o.name)}</b><span class="muted ltr">${o.phone}</span></div>
    <div class="xs muted">${o.type==="delivery"?"🛵 "+esc(o.addr):"🏪 استلام من الفرع"} • ${o.pay==="cash"?"💵 كاش":"💳 فيزا"}</div>
    <div class="sm" style="margin:6px 0">${o.items.map(i=>`${i.e} ${esc(i.n)} ×${qty(prod(i.id),i.q)}`).join("، ")}</div>
+   ${o.st>=0&&o.st<3&&ordBad(o).length?`<div class="xs" style="color:var(--sale);font-weight:700;margin-bottom:6px">⚠️ سعر مش مطابق لسعر المحل وقت الطلب: ${ordBad(o).map(i=>`${esc(i.n)} اتطلب بـ ${fmt(i.p)} وكان بـ ${fmt(priceAt(prod(i.id),o.u||o.t))}`).join("، ")}. راجع العميل قبل ما تقبل.</div>`:""}
    ${o.note?`<div class="xs" style="color:var(--warn)">📝 ${esc(o.note)}</div>`:""}
    <div class="row" style="margin-top:8px"><b style="font-size:17px">${fmt(o.total)}</b>${o.coupon?`<span class="tag t-gold">🎡 ${esc(o.coupon)}</span>`:""}<span class="sp"></span>${o.st===0?`<button class="btn sm red" data-a="ocancel" data-v="${o.id}">رفض</button>`:""}${o.st>=0&&o.st<3?`<button class="btn sm pri" data-a="onext" data-v="${o.id}">${["✓ قبول وتجهيز",o.type==="delivery"?"🛵 خرج للتوصيل":"✓ جاهز للاستلام","✅ تم التسليم"][o.st]}</button>`:""}</div></div>`).join("")||`<div class="empty"><div>🛵</div>مفيش طلبات هنا</div>`}</div></main>`;
 }
@@ -2760,7 +2822,8 @@ function invList(){
   return l.map(p=>`<button class="li" data-a="editp" data-v="${p.id}"><span class="ico">${pic(p)}</span><div class="sp" style="min-width:0"><b class="sm">${esc(p.n)}</b><div class="xs muted ltr" style="text-align:right">${p.bc}</div><div class="xs"><b style="color:var(--accent)">${fmt(price(p))}</b>${p.offer?` <s class="muted">${fmt0(p.p)}</s>`:""} <span class="muted">• تكلفة ${fmt(p.cost)}</span></div></div>${stockTag(p)}</button>`).join("")||`<div class="empty">مفيش نتايج</div>`;
 }
 function editProd(id){
-  const p=id?prod(id):{id:0,bc:"",n:"",c:"grocery",p:0,cost:0,e:"🛒",st:0,kg:false,offer:null,min:5};const st0=p.st;
+  const p=id?prod(id):{id:0,bc:"",n:"",c:"grocery",p:0,cost:0,e:"🛒",st:0,kg:false,offer:null,min:5};const st0=p.st,pr0=price(p);
+  let nImg=null; /* data URL of a new photo, "" = remove the photo, null = unchanged */
   const sold=S.sales.filter(s=>s.t>=startOf(29)&&!s.ret).reduce((a,s)=>a+s.items.filter(i=>i.id===p.id).reduce((b,i)=>b+i.q,0),0);
   const s=sheet(`<h2>${id?"تعديل منتج":"منتج جديد"}</h2><div class="col">
    ${id?`<div class="card row"><span style="font-size:40px">${pic(p)}</span><div class="sp"><b>${esc(p.n)}</b><div class="xs muted">اتباع ${qty(p,r2(sold))} في آخر 30 يوم</div></div>${stockTag(p)}</div>
@@ -2772,14 +2835,24 @@ function editProd(id){
    <div class="grid2"><div><label class="lbl">الرصيد الافتتاحي</label><input id="e_st" type="number" value="0"></div><div><label class="lbl">بيع بالوزن؟</label><select id="e_kg"><option value="">لا – بالقطعة</option><option value="1">نعم – بالكيلو</option></select></div></div>`}
    <div class="grid2"><div><label class="lbl">سعر البيع</label><input id="e_p" type="number" inputmode="decimal" value="${p.p||""}"></div><div><label class="lbl">سعر التكلفة</label><input id="e_cost" type="number" inputmode="decimal" value="${p.cost||""}"></div></div>
    <div class="grid2"><div><label class="lbl">سعر العرض (اختياري)</label><input id="e_off" type="number" inputmode="decimal" value="${p.offer||""}"></div><div><label class="lbl">حد إعادة الطلب</label><input id="e_min" type="number" value="${p.min}"></div></div>
+   ${can("inv")?`<div><span class="lbl">صورة المنتج</span><div class="row"><span class="ico" id="e_pv" style="font-size:36px;min-width:48px;text-align:center">${pic(p)}</span><div class="sp col" style="gap:6px"><div class="row"><button class="btn sm" id="e_cam">📷 كاميرا</button><button class="btn sm" id="e_gal">🖼️ من المعرض</button></div>${p.iv>0||IMG.has(p.id)&&p.iv!==-1?`<button class="btn sm" id="e_rm" style="color:var(--sale)">🗑️ شيل الصورة</button>`:""}</div></div><input type="file" id="e_fc" accept="image/*" capture="environment" hidden><input type="file" id="e_fg" accept="image/*" hidden></div>`:""}
+   ${id&&(p.h||[]).length?`<div class="xs muted">📈 آخر تغييرات السعر: ${(p.h||[]).slice(-3).reverse().map(e=>`كان ${fmt(e[1])} لحد ${dt(e[0])}`).join(" • ")}</div>`:""}
    <button class="btn pri blk" id="esave">حفظ</button>${id?`<button class="btn blk" data-a="po" data-v="${p.id}">📝 طلب توريد من المورد</button>`:""}</div>`);
   s.querySelectorAll("[data-adj]").forEach(b=>b.onclick=()=>{const i=s.querySelector("#e_st");i.value=Math.max(0,r2((+i.value||0)+ +b.dataset.adj))});
-  s.querySelector("#esave").onclick=()=>{
+  const pv=s.querySelector("#e_pv"),pick=async inp=>{const f=inp.files&&inp.files[0];inp.value="";if(!f)return;
+    try{nImg=await shrinkImg(f);pv.innerHTML=imgTag(nImg)}catch(e){toast("⚠️ مقدرناش نقرا الصورة دي")}};
+  if(pv){s.querySelector("#e_cam").onclick=()=>s.querySelector("#e_fc").click();s.querySelector("#e_gal").onclick=()=>s.querySelector("#e_fg").click();
+    s.querySelector("#e_fc").onchange=e=>pick(e.target);s.querySelector("#e_fg").onchange=e=>pick(e.target);
+    const rm=s.querySelector("#e_rm");if(rm)rm.onclick=()=>{nImg="";pv.textContent=p.e;rm.remove()}}
+  s.querySelector("#esave").onclick=async()=>{
     const g=k=>{const e=s.querySelector("#e_"+k);return e?e.value:null};
     if(!id){if(!g("n").trim())return toast("اكتب اسم المنتج");if(g("bc")&&S.products.some(x=>x.bc===g("bc").trim()))return toast("الباركود ده متسجل لمنتج تاني");p.id=CATON()?Math.max(Math.max(...S.products.map(x=>x.id))+1,Math.floor(Date.now()/1000)):Math.max(...S.products.map(x=>x.id))+1;p.n=g("n").trim();p.e=g("e")||"🛒";p.bc=(g("bc")||"").trim()||("BM"+p.id);p.c=g("c");p.kg=!!g("kg");S.products.push(p)}
     if(id){const bc=(g("bc")||"").trim();if(bc&&bc!==p.bc){if(S.products.some(x=>x.bc===bc&&x.id!==p.id))return toast("الباركود ده متسجل لمنتج تاني");p.bc=bc}}
     p.st=+g("st")||0;p.p=+g("p")||p.p;p.cost=+g("cost")||p.cost;p.offer=+g("off")||null;p.min=+g("min")||0;
     if(p.offer&&p.offer>=p.p)p.offer=null;
+    if(id&&r2(price(p))!==r2(pr0))p.h=(p.h||[]).concat([[Date.now(),pr0]]).slice(-6);
+    if(nImg!==null){const b=s.querySelector("#esave");b.disabled=true;b.textContent="⏳ جاري رفع الصورة…";
+      try{await uploadImg(p,nImg)}catch(e){toast(isNet(e)?"⚠️ الصورة محتاجة نت – الباقي اتحفظ":"⚠️ الصورة اترفضت: "+aErr(e))}}
     if(CATON()&&can("inv")){const q=S.cat.pq.find(x=>x.id===p.id),stCh=!id||p.st!==st0;if(q)q.st=q.st||stCh;else S.cat.pq.push({id:p.id,st:stCh});save();pushCatalogNow()}
     closeSheet();render();toast(CATON()&&!can("inv")?"✓ اتحفظ على الموبايل ده بس":"✓ اتحفظ");
   };
@@ -2977,7 +3050,7 @@ const A={
   checkout:()=>checkoutSheet(),
   vieworder:v=>{closeAll();go("order",{x:v,root:"orders"})},
   custcancel:v=>{const o=S.orders.find(x=>x.id===v);if(o.st!==0)return toast("الطلب بدأ تجهيزه ومينفعش يتلغي");o.st=-1;if(PROD){o.dirty=true;pushOrdersNow()}render();toast("تم إلغاء الطلب")},
-  reorder:v=>{const o=S.orders.find(x=>x.id===v);o.items.filter(i=>!noSale(prod(i.id))).forEach(i=>{const l=S.cart.find(x=>x.id===i.id);if(l)l.q+=i.q;else S.cart.push({id:i.id,q:i.q})});tabTo("cart");toast("✓ المنتجات اتضافت للسلة")},
+  reorder:v=>{const o=S.orders.find(x=>x.id===v);o.items.filter(i=>!noSale(prod(i.id))).forEach(i=>{const l=S.cart.find(x=>x.id===i.id);if(l)l.q+=i.q;else S.cart.push({id:i.id,q:i.q,pa:price(prod(i.id))})});tabTo("cart");toast("✓ المنتجات اتضافت للسلة")},
   qs:v=>{$("#q").value=v;searchResults(v)},
   addaddr:()=>{const s=sheet(`<h2>عنوان جديد</h2><input id="na" placeholder="المنطقة – الشارع – رقم العمارة – الدور"><button class="btn pri blk" style="margin-top:12px" id="naok">حفظ</button>`);s.querySelector("#naok").onclick=()=>{const v=s.querySelector("#na").value.trim();if(!v)return;me().addr.push(v);markDirty(me());closeSheet();render()}},
   /* admin */

@@ -11,6 +11,7 @@ rules_version = '2';
 //   costs/c0..c2 buying prices (staff who see profit)
 //   stock/c0..c2 quantities; sales and returns change them with "increment"
 //   sales/{id}   one doc per invoice (shop sale or delivered online order)
+//   pimg/p{id}   product photo taken by the store (small data URL); catalog item field iv = its version
 //
 // Loyalty points (users.pts) can only be added by owner/manager/cashier (when an order is delivered).
 service cloud.firestore {
@@ -112,7 +113,9 @@ service cloud.firestore {
 
       // a customer places an order for himself
       allow create: if hasProfile() && myProfile().role == 'customer'
-        && request.resource.data.keys().hasOnly(['uid', 'phone', 'name', 'addr', 'type', 'pay', 'items', 'sub', 'fee', 'disc', 'coupon', 'total', 'st', 'note', 't', 'bonus'])
+        && request.resource.data.keys().hasOnly(['uid', 'phone', 'name', 'addr', 'type', 'pay', 'items', 'sub', 'fee', 'disc', 'coupon', 'total', 'st', 'note', 't', 'bonus', 'u'])
+        // u = server time the order arrived (staff compare item prices with the shelf price at that time)
+        && (!('u' in request.resource.data) || request.resource.data.u == request.time)
         && request.resource.data.uid == request.auth.uid
         && request.resource.data.phone == myProfile().phone
         && request.resource.data.st == 0
@@ -148,6 +151,17 @@ service cloud.firestore {
       allow update: if hasRole(catalogEditors())
         && (doc != 'meta' || changed().hasOnly(['v0', 'v1', 'v2']));
       allow delete: if false;
+    }
+
+    // product photos taken by the store: a small image (data URL) per product, public like the catalog
+    match /pimg/{doc} {
+      allow read: if true;
+      allow create, update: if hasRole(catalogEditors())
+        && request.resource.data.keys().hasOnly(['d', 'v'])
+        && request.resource.data.d is string && request.resource.data.d.size() < 300000
+        && request.resource.data.d.matches('data:image/(webp|jpeg|png);base64,[A-Za-z0-9+/=]+')
+        && request.resource.data.v is int;
+      allow delete: if hasRole(catalogEditors());
     }
 
     match /costs/{doc} {

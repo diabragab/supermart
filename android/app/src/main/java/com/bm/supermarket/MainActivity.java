@@ -13,6 +13,11 @@ import android.widget.FrameLayout;
 import android.os.CancellationSignal;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebResourceRequest;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
+import android.provider.MediaStore;
+import androidx.core.content.FileProvider;
+import java.io.File;
 import androidx.credentials.Credential;
 import androidx.credentials.CredentialManager;
 import androidx.credentials.CredentialManagerCallback;
@@ -31,6 +36,9 @@ import android.webkit.WebViewClient;
 
 public class MainActivity extends Activity {
     private WebView web;
+    private static final int REQ_FILE = 7101;
+    private ValueCallback<Uri[]> fileCb;
+    private Uri camUri;
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -65,6 +73,45 @@ public class MainActivity extends Activity {
                 return false;
             }
         });
+        // <input type="file">: product photos from the gallery, or from the camera when the input has capture
+        web.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams p) {
+                if (fileCb != null) fileCb.onReceiveValue(null);
+                fileCb = cb;
+                camUri = null;
+                Intent i = null;
+                if (p.isCaptureEnabled()) {
+                    try {
+                        File dir = new File(getCacheDir(), "cam");
+                        dir.mkdirs();
+                        File[] old = dir.listFiles();
+                        if (old != null) for (File o : old) o.delete();
+                        File f = new File(dir, "p" + System.currentTimeMillis() + ".jpg");
+                        camUri = FileProvider.getUriForFile(MainActivity.this, getPackageName() + ".files", f);
+                        i = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+                        i.putExtra(MediaStore.EXTRA_OUTPUT, camUri);
+                        i.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    } catch (Exception e) {
+                        camUri = null;
+                        i = null;
+                    }
+                }
+                if (i == null) {
+                    i = new Intent(Intent.ACTION_GET_CONTENT);
+                    i.addCategory(Intent.CATEGORY_OPENABLE);
+                    i.setType("image/*");
+                }
+                try {
+                    startActivityForResult(i, REQ_FILE);
+                } catch (Exception e) {
+                    fileCb = null;
+                    camUri = null;
+                    return false;
+                }
+                return true;
+            }
+        });
         // Android 15+ draws apps edge-to-edge: keep the page out from under the status bar,
         // navigation bar and keyboard by padding a brand-coloured container with the insets.
         FrameLayout root = new FrameLayout(this);
@@ -86,6 +133,21 @@ public class MainActivity extends Activity {
         setContentView(root);
         if (savedInstanceState != null) web.restoreState(savedInstanceState);
         else web.loadUrl("file:///android_asset/www/index.html");
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQ_FILE || fileCb == null) return;
+        Uri[] r = null;
+        if (resultCode == RESULT_OK) {
+            if (camUri != null) r = new Uri[]{camUri};
+            else if (data != null && data.getData() != null) r = new Uri[]{data.getData()};
+        }
+        fileCb.onReceiveValue(r);
+        fileCb = null;
+        camUri = null;
     }
 
     @Override
