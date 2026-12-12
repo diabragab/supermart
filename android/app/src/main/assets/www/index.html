@@ -2205,7 +2205,7 @@ window.bmGoogle=async(tok,err)=>{
   try{
     const j=await api("POST","/auth/google",{idToken:tok});
     if(j.need==="profile")return googleProfile(tok,j);
-    signedIn(j);
+    signedIn(j);if(j.linked)setTimeout(()=>toast("✓ حسابك اتربط بجوجل"),1300);
   }catch(e){toast(aErr(e))}
 };
 function googleProfile(tok,g){
@@ -2213,6 +2213,7 @@ function googleProfile(tok,g){
    <div><label class="lbl">الاسم</label><input id="g_n" value="${esc(g.name||"")}"></div>
    <div><label class="lbl">رقم الموبايل</label><input id="g_ph" class="ltr" style="text-align:right" inputmode="tel" placeholder="01xxxxxxxxx"></div>
    <div><label class="lbl">العنوان (للتوصيل)</label><input id="g_ad" placeholder="المنطقة – الشارع – رقم العمارة والدور"></div>
+   <div id="g_pwbox" hidden><div class="card sm" style="background:var(--info-soft);border-color:transparent">الرقم ده عليه حساب عندنا. اكتب كلمة السر بتاعته عشان نربطه بحساب جوجل، وبعد كده تدخل بجوجل على طول.</div><label class="lbl">كلمة السر</label><input id="g_pw" type="password"></div>
    <div class="xs muted ltr" style="text-align:right">${esc(g.email||"")}</div>
    <button class="btn pri blk" id="gok">إنشاء الحساب</button></div>`);
   s.querySelector("#gok").onclick=async()=>{
@@ -2220,9 +2221,12 @@ function googleProfile(tok,g){
     if(n.length<2)return toast("اكتب اسمك");if(!/^01[0125]\d{8}$/.test(ph))return toast(AERR.INVALID_PHONE);
     toast("⏳ جاري إنشاء الحساب…");
     try{
-      const j=await api("POST","/auth/google",{idToken:tok,profile:{name:n,phone:ph,addr:ad}});
-      closeAll();signedIn(j);setTimeout(()=>toast("🎉 أهلاً بيك! هدية 50 نقطة"),1300);setTimeout(passkeyOffer,4000);
-    }catch(e){toast(errIs(e,"PHONE_EXISTS")?"رقم الموبايل ده متسجل بحساب تاني – ادخل بيه بكلمة السر":aErr(e))}
+      const pw=s.querySelector("#g_pwbox").hidden?"":s.querySelector("#g_pw").value;
+      const j=await api("POST","/auth/google",{idToken:tok,profile:{name:n,phone:ph,addr:ad,password:pw||undefined}});
+      closeAll();signedIn(j);setTimeout(()=>toast(j.linked?"✓ حسابك اتربط بجوجل":"🎉 أهلاً بيك! هدية 50 نقطة"),1300);setTimeout(passkeyOffer,4000);
+    }catch(e){
+      if(errIs(e,"PHONE_NEEDS_PASSWORD")){s.querySelector("#g_pwbox").hidden=false;s.querySelector("#gok").textContent="ربط الحساب بجوجل";s.querySelector("#g_pw").focus();return toast("الرقم ده متسجل – اكتب كلمة السر بتاعته")}
+      toast(errIs(e,"PHONE_EXISTS")?"رقم الموبايل ده مربوط بحساب جوجل تاني":aErr(e))}
   };
 }
 async function checkOwner(){try{const d=await api("GET","/auth/owner");const was=OWNER_FREE;OWNER_FREE=!!d.free;if(was!==OWNER_FREE&&!S.session)render()}catch(e){}}

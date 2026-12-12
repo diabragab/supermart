@@ -145,8 +145,11 @@ async function verifyGoogle(idToken, env) {
   const key = await crypto.subtle.importKey("jwk", jwk, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["verify"]);
   const ok = await crypto.subtle.verify("RSASSA-PKCS1-v1_5", key, b64u.dec(s), new TextEncoder().encode(h + "." + p));
   const auds = String(env.GOOGLE_CLIENT_IDS || "").split(",").map((x) => x.trim()).filter(Boolean);
-  if (!ok || !auds.includes(body.aud) || !["accounts.google.com", "https://accounts.google.com"].includes(body.iss) || body.exp * 1000 < now())
-    fail(400, "INVALID_IDP_RESPONSE");
+  if (!ok || !auds.includes(body.aud) || !["accounts.google.com", "https://accounts.google.com"].includes(body.iss) || body.exp * 1000 < now()) {
+    const e = new HttpError(400, "INVALID_IDP_RESPONSE");
+    e.detail = `ok=${ok} aud=${body.aud} iss=${body.iss} exp=${body.exp}`;
+    throw e;
+  }
   return { sub: body.sub, email: body.email_verified ? lower(body.email) : "", name: body.name || "" };
 }
 
@@ -249,29 +252,51 @@ on("POST", "/auth/login", async (c) => {
 });
 
 /* Google: known account → signed in; new account → {need:"profile"} unless profile {name, phone, addr} is sent */
+/* Google: known account → signed in. Not known yet:
+   - an account with the same (Google-verified) email → linked to Google and signed in
+   - otherwise {need:"profile"}; the app then sends profile {name, phone, addr}. If that phone already has
+     an account, profile.password (that account's password) links it to Google instead of making a new one. */
 on("POST", "/auth/google", async (c) => {
   const b = await body(c.req);
   const g = await verifyGoogle(b.idToken, c.env);
-  let row = await c.env.DB.prepare("SELECT * FROM users WHERE gsub = ?").bind(g.sub).first();
+  const db = c.env.DB;
+  let row = await db.prepare("SELECT * FROM users WHERE gsub = ?").bind(g.sub).first();
   if (row && row.role !== "deleted") return signedIn(c.env, row);
+  const link = async (r) => {
+    await db.batch([db.prepare(BUMP), db.prepare(`UPDATE users SET gsub = ?, email = COALESCE(email, ?), upd = ${SEQ} WHERE uid = ?`).bind(g.sub, g.email || null, r.uid)]);
+    return signedIn(c.env, await db.prepare("SELECT * FROM users WHERE uid = ?").bind(r.uid).first(), { linked: true });
+  };
+  if (g.email) {
+    const byMail = await db.prepare("SELECT * FROM users WHERE email = ? AND role = 'customer' AND gsub IS NULL").bind(g.email).first();
+    if (byMail) return link(byMail);
+  }
   const p = b.profile;
   if (!p) return json({ need: "profile", name: g.name, email: g.email });
   const name = str(p.name, 60), phone = str(p.phone).replace(/\s/g, ""), addr = str(p.addr, 300);
   if (name.length < 2) fail(400, "INVALID_NAME");
   if (!PHONE.test(phone)) fail(400, "INVALID_PHONE");
-  const taken = g.email && (await c.env.DB.prepare("SELECT 1 FROM users WHERE email = ?").bind(g.email).first());
+  const byPhone = await db.prepare("SELECT * FROM users WHERE phone = ? AND role = 'customer'").bind(phone).first();
+  if (byPhone) {
+    if (byPhone.gsub) fail(409, "PHONE_EXISTS");
+    if (!p.password) fail(409, "PHONE_NEEDS_PASSWORD");
+    const key = "login:" + phone;
+    if (await tooMany(c.env, key)) fail(429, "TOO_MANY_ATTEMPTS_TRY_LATER");
+    if (!(await checkPw(byPhone, String(p.password), c.env))) { await wrongTry(c.env, key); fail(400, "INVALID_PASSWORD"); }
+    return link(byPhone);
+  }
+  const taken = g.email && (await db.prepare("SELECT 1 FROM users WHERE email = ?").bind(g.email).first());
   const uid = newUid();
   try {
-    await c.env.DB.batch([
-      c.env.DB.prepare(BUMP),
-      c.env.DB.prepare(`INSERT INTO users (uid, role, name, phone, email, gsub, addr, pts, since, upd) VALUES (?, 'customer', ?, ?, ?, ?, ?, 50, ?, ${SEQ})`)
+    await db.batch([
+      db.prepare(BUMP),
+      db.prepare(`INSERT INTO users (uid, role, name, phone, email, gsub, addr, pts, since, upd) VALUES (?, 'customer', ?, ?, ?, ?, ?, 50, ?, ${SEQ})`)
         .bind(uid, name, phone, taken ? null : g.email || null, g.sub, JSON.stringify(addr ? [addr] : []), now()),
     ]);
   } catch (e) {
     if (/UNIQUE|constraint/i.test(e.message)) fail(409, "PHONE_EXISTS");
     throw e;
   }
-  return signedIn(c.env, await c.env.DB.prepare("SELECT * FROM users WHERE uid = ?").bind(uid).first(), { created: true });
+  return signedIn(c.env, await db.prepare("SELECT * FROM users WHERE uid = ?").bind(uid).first(), { created: true });
 });
 
 on("POST", "/auth/logout", async (c) => {
@@ -670,8 +695,13 @@ export default {
       }
       return json({ error: "NOT_FOUND" }, 404);
     } catch (e) {
-      if (e instanceof HttpError) return json({ error: e.code }, e.status);
+      if (e instanceof HttpError) {
+        if (url.pathname.startsWith("/auth/") && e.status !== 401)
+          ctx.waitUntil(env.DB.prepare("INSERT INTO logs (t, path, code, detail) VALUES (?, ?, ?, ?)").bind(now(), url.pathname, e.code, (e.detail || "").slice(0, 300)).run().catch(() => {}));
+        return json({ error: e.code }, e.status);
+      }
       console.log("error", url.pathname, e && e.stack || e);
+      ctx.waitUntil(env.DB.prepare("INSERT INTO logs (t, path, code, detail) VALUES (?, ?, 'SERVER_ERROR', ?)").bind(now(), url.pathname, String(e && e.message || e).slice(0, 300)).run().catch(() => {}));
       return json({ error: "SERVER_ERROR", detail: String(e && e.message || e).slice(0, 200) }, 500);
     }
   },
@@ -681,6 +711,7 @@ export default {
       env.DB.prepare("DELETE FROM sessions WHERE exp < ?").bind(now()),
       env.DB.prepare("DELETE FROM challenges WHERE exp < ?").bind(now()),
       env.DB.prepare("DELETE FROM tries WHERE reset < ?").bind(now()),
+      env.DB.prepare("DELETE FROM logs WHERE t < ?").bind(now() - 14 * 864e5),
     ]);
   },
 };
