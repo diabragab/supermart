@@ -138,8 +138,9 @@ async function googleKeys() {
 async function verifyGoogle(idToken, env) {
   const [h, p, s] = String(idToken || "").split(".");
   if (!s) fail(400, "INVALID_IDP_RESPONSE");
-  const head = JSON.parse(new TextDecoder().decode(b64u.dec(h)));
-  const body = JSON.parse(new TextDecoder().decode(b64u.dec(p)));
+  let head, body;
+  try { head = JSON.parse(new TextDecoder().decode(b64u.dec(h))); body = JSON.parse(new TextDecoder().decode(b64u.dec(p))); }
+  catch (e) { fail(400, "INVALID_IDP_RESPONSE"); }
   const jwk = (await googleKeys()).find((k) => k.kid === head.kid);
   if (!jwk) fail(400, "INVALID_IDP_RESPONSE");
   const key = await crypto.subtle.importKey("jwk", jwk, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["verify"]);
