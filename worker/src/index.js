@@ -668,7 +668,7 @@ on("POST", "/sales/:id/return", async (c) => {
 }, true);
 
 /* ---------- store settings (InstaPay address, …) ---------- */
-const SETTING_KEYS = ["instapay", "instapayName", "walletPhone", "deliveryFee", "minOrder"];
+const SETTING_KEYS = ["instapay", "instapayName", "walletPhone", "deliveryFee", "minOrder", "fest"];
 on("PUT", "/settings", async (c) => {
   need(c.user, ["owner", "manager"]);
   const b = await body(c.req), q = [];
