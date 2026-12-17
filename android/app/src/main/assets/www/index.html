@@ -531,6 +531,43 @@ html{scroll-behavior:auto}
 .wheel-wrap .hub{width:70px;height:70px;background:radial-gradient(circle at 35% 30%,#fff,#f1ece2);border:5px solid #f2b705;box-shadow:0 6px 14px rgba(0,0,0,.3),inset 0 -3px 6px rgba(0,0,0,.08)}
 .wheel-wrap .hub span{font-weight:700;font-size:15px;color:var(--w1);letter-spacing:.3px}
 .wheel-wrap .hub i{font-style:normal;color:#f2b705}
+/* ===== fit every screen size ===== */
+html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
+body{overflow-x:hidden}
+#app{max-width:100vw;overflow-x:clip}
+.cats{grid-template-columns:repeat(4,minmax(0,1fr))}
+.cat{min-width:0}
+.cat span{width:min(66px,18vw);height:min(66px,18vw);font-size:min(32px,8.5vw)}
+.cat b,.cat small,.cat{overflow-wrap:anywhere}
+.pgrid{grid-template-columns:repeat(auto-fill,minmax(min(150px,44vw),1fr))}
+.hero-top .row,.top{min-width:0}
+.hero-top .hello,.hero-top .loc{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hero-top .sp{min-width:0}
+.fest-rib{max-height:190px;object-fit:cover;object-position:center}
+.banner{min-height:clamp(132px,36vw,190px)}
+/* small phones (320-359px): shrink everything a bit instead of cutting it */
+@media (max-width:359px){body{zoom:.9}.main{padding-left:12px;padding-right:12px}.cats{gap:10px 4px}}
+/* big phones / small tablets: keep one comfortable column in the middle */
+@media (min-width:560px){
+ .hero-top{max-width:720px;margin-left:auto;margin-right:auto}
+ .login .hero,.login .box{max-width:560px;margin-left:auto;margin-right:auto}
+ .login .box{margin-left:max(16px,calc(50% - 280px));margin-right:max(16px,calc(50% - 280px))}
+ .hero-top{border-radius:0 0 30px 30px}
+ #app:not(.staff) .main{max-width:720px}
+ .bnav{max-width:560px;margin:0 auto}
+ .cats{grid-template-columns:repeat(6,minmax(0,1fr))}
+ .wheel-fab{left:max(14px,calc(50% - 340px))}
+ .sheet{max-width:640px;margin-left:auto;margin-right:auto}
+}
+@media (min-width:900px){#app:not(.staff) .main{max-width:960px}.hero-top{max-width:960px}.cats{grid-template-columns:repeat(8,minmax(0,1fr))}}
+/* readable header text over the festive picture */
+:root[data-fest] .hero-top{background:linear-gradient(180deg,rgba(70,0,10,.55),rgba(70,0,10,.15) 70%),url(img/fest/header.webp) center top/cover,#8c0512}
+:root[data-fest] .hero-top .hello,:root[data-fest] .hero-top .loc{text-shadow:0 1px 4px rgba(0,0,0,.55)}
+/* wheel button folds to just the wheel while scrolling so it covers less */
+.wheel-fab{transition:padding .25s,gap .25s,transform .15s}
+.wheel-fab .wf-t{transition:max-width .25s,opacity .2s;max-width:120px;overflow:hidden;white-space:nowrap}
+.wheel-fab.mini{padding:0 5px;gap:0}
+.wheel-fab.mini .wf-t{max-width:0;opacity:0}
 </style>
 </head>
 <body>
@@ -2456,11 +2493,13 @@ function keepNav(app,oldNav,pillFrom){const nn=app.querySelector(".bnav");if(!nn
   if(from!=null&&np&&np.animate&&!RM){const to=new DOMMatrix(getComputedStyle(np).transform).m41;if(Math.abs(to-from)>1)np.animate([{transform:`translateX(${from}px)`},{transform:`translateX(${to}px)`}],{duration:380,easing:"cubic-bezier(.34,1.3,.5,1)"})}}
 function navPreview(tab){const nav=document.querySelector(".bnav");if(!nav)return;nav.querySelectorAll("button").forEach(b=>b.classList.toggle("on",b.dataset.v===tab));placePill(nav)}
 addEventListener("resize",()=>placePill(document.querySelector(".bnav"),true));
+addEventListener("scroll",()=>{const f=document.querySelector(".wheel-fab");if(f)f.classList.toggle("mini",scrollY>140)},{passive:true});
 function render(){
   document.documentElement.dataset.theme=S.theme;festApply();
   const app=$("#app");const oldNav=app.querySelector(".bnav"),pillFrom=pillX(oldNav);
   const vk=(S.session?S.session.type:"none")+"|"+(R.tab||"")+"|"+(R.x||"");app.classList.toggle("still",vk===lastView);lastView=vk;
   if(!S.session&&!guest)return app.innerHTML=loginView();
+  app.classList.toggle("staff",!!(S.session&&isStaff()));
   if(isStaff())app.innerHTML=adminShell();
   else app.innerHTML=custShell();
   keepNav(app,oldNav,pillFrom);navAnim(app);
