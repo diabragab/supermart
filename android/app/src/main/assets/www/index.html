@@ -581,6 +581,11 @@ body{overflow-x:hidden}
 .mappin{position:absolute;left:50%;top:50%;transform:translate(-50%,-100%);font-size:40px;z-index:500;pointer-events:none;filter:drop-shadow(0 4px 4px rgba(0,0,0,.35));animation:pop .4s}
 .maploc{position:absolute;bottom:12px;right:12px;z-index:500;background:var(--surface);box-shadow:var(--sh1)}
 .geo-ok{color:var(--accent);font-weight:700}
+/* long edit sheets: save button at the top and floating at the bottom */
+.sheet-head{display:flex;align-items:center;gap:10px;position:sticky;top:-10px;z-index:5;background:var(--bg);margin:0 -16px 6px;padding:6px 16px 8px}
+.sheet-head h2{flex:1}
+.sheet-save{position:sticky;bottom:calc(-18px - env(safe-area-inset-bottom));z-index:5;margin:12px -16px 0;padding:10px 16px calc(12px + env(safe-area-inset-bottom));background:linear-gradient(transparent,var(--bg) 30%)}
+.sheet-save .btn{box-shadow:0 12px 24px -10px rgba(0,0,0,.35)}
 </style>
 </head>
 <body>
@@ -3051,7 +3056,7 @@ function editProd(id){
   const p=id?prod(id):{id:0,bc:"",n:"",c:"grocery",p:0,cost:0,e:"🛒",st:0,kg:false,offer:null,min:5};const st0=p.st,pr0=price(p);
   let nImg=null; /* data URL of a new photo, "" = remove the photo, null = unchanged */
   const sold=S.sales.filter(s=>s.t>=startOf(29)&&!s.ret).reduce((a,s)=>a+s.items.filter(i=>i.id===p.id).reduce((b,i)=>b+i.q,0),0);
-  const s=sheet(`<h2>${id?"تعديل منتج":"منتج جديد"}</h2><div class="col">
+  const s=sheet(`<div class="sheet-head"><h2>${id?"تعديل منتج":"منتج جديد"}</h2><button class="btn pri sm" id="esaveTop">💾 حفظ</button></div><div class="col">
    ${id?`<div class="card row"><span style="font-size:40px">${pic(p)}</span><div class="sp"><b>${esc(p.n)}</b><div class="xs muted">اتباع ${qty(p,r2(sold))} في آخر 30 يوم</div></div>${stockTag(p)}</div>
    <div><label class="lbl">الباركود (امسح باركود المنتج الحقيقي)</label><input id="e_bc" class="ltr" value="${esc(p.bc)}" inputmode="numeric"></div>
    <div><span class="lbl">تعديل الرصيد السريع (جرد / توريد)</span><div class="row"><button class="btn" data-adj="-10">-10</button><button class="btn" data-adj="-1">-1</button><input id="e_st" type="number" value="${p.st}" style="text-align:center;font-weight:900;font-size:18px"><button class="btn" data-adj="1">+1</button><button class="btn" data-adj="10">+10</button></div></div>`:
@@ -3063,7 +3068,8 @@ function editProd(id){
    <div class="grid2"><div><label class="lbl">سعر العرض (اختياري)</label><input id="e_off" type="number" inputmode="decimal" value="${p.offer||""}"></div><div><label class="lbl">حد إعادة الطلب</label><input id="e_min" type="number" value="${p.min}"></div></div>
    ${can("inv")?`<div><span class="lbl">صورة المنتج</span><div class="row"><span class="ico" id="e_pv" style="font-size:36px;min-width:48px;text-align:center">${pic(p)}</span><div class="sp col" style="gap:6px"><div class="row"><button class="btn sm" id="e_cam">📷 كاميرا</button><button class="btn sm" id="e_gal">🖼️ من المعرض</button></div>${p.iv>0||IMG.has(p.id)&&p.iv!==-1?`<button class="btn sm" id="e_rm" style="color:var(--sale)">🗑️ شيل الصورة</button>`:""}</div></div><input type="file" id="e_fc" accept="image/*" capture="environment" hidden><input type="file" id="e_fg" accept="image/*" hidden></div>`:""}
    ${id&&(p.h||[]).length?`<div class="xs muted">📈 آخر تغييرات السعر: ${(p.h||[]).slice(-3).reverse().map(e=>`كان ${fmt(e[1])} لحد ${dt(e[0])}`).join(" • ")}</div>`:""}
-   <button class="btn pri blk" id="esave">حفظ</button>${id?`<button class="btn blk" data-a="po" data-v="${p.id}">📝 طلب توريد من المورد</button>`:""}</div>`);
+   ${id?`<button class="btn blk" data-a="po" data-v="${p.id}">📝 طلب توريد من المورد</button>`:""}</div><div class="sheet-save"><button class="btn pri blk" id="esave">💾 حفظ</button></div>`);
+  s.querySelector("#esaveTop").onclick=()=>s.querySelector("#esave").click();
   s.querySelectorAll("[data-adj]").forEach(b=>b.onclick=()=>{const i=s.querySelector("#e_st");i.value=Math.max(0,r2((+i.value||0)+ +b.dataset.adj))});
   const pv=s.querySelector("#e_pv"),pick=async inp=>{const f=inp.files&&inp.files[0];inp.value="";if(!f)return;
     try{nImg=await shrinkImg(f);pv.innerHTML=imgTag(nImg)}catch(e){toast("⚠️ مقدرناش نقرا الصورة دي")}};
