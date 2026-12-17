@@ -692,6 +692,15 @@ export default {
   async fetch(req, env, ctx) {
     if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
     const url = new URL(req.url);
+    /* the same app as a website (manager on iPhone / any browser) at /app/, files from android/.../assets/www */
+    if (url.pathname === "/app") return Response.redirect(url.origin + "/app/", 301);
+    if (url.pathname.startsWith("/app/") && env.ASSETS && (req.method === "GET" || req.method === "HEAD")) {
+      const sub = url.pathname.slice(4) === "/" ? "/index.html" : url.pathname.slice(4);
+      const r = await env.ASSETS.fetch(new Request(url.origin + sub, req));
+      const h = new Headers(r.headers);
+      h.set("Cache-Control", /\.(html|js|webmanifest)$/.test(sub) ? "no-cache" : "public, max-age=86400");
+      return new Response(r.body, { status: r.status, headers: h });
+    }
     try {
       for (const r of routes) {
         if (r.method !== req.method) continue;

@@ -4,6 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
 <meta name="theme-color" content="#f4f6f5">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="img/icon-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="B&amp;M">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <title>B&amp;M سوبر ماركت</title>
 <style>
 :root{
@@ -2231,7 +2237,10 @@ if(Array.isArray(S.cart))S.cart=S.cart.filter(l=>!noSale(S.products.find(x=>x.id
 if(Array.isArray(S.cart))S.cart.forEach(l=>{if(l.pa==null){const p=S.products.find(x=>x.id===l.id);if(p)l.pa=price(p)}});
 const cCats=()=>CATS.filter(c=>!NOSALE.includes(c[0]));
 const cProds=()=>NOSALE.length?S.products.filter(p=>!NOSALE.includes(p.c)):S.products;
+/* web version (browser / iPhone home screen): always the newest, the server updates it with every release */
+const WEB=!window.BMNative;
 async function checkUpdate(manual){
+  if(WEB){if(manual){toast("⏳ بيحدّث…");location.reload()}return}
   /* Google Play builds update only through Google Play (Play policy: no self-updating) */
   if(BLD.play){if(manual)location.href="https://play.google.com/store/apps/details?id=com.bm.supermarket";return}
   if(!BLD.n||!BLD.ch){if(manual)toast("النسخة دي مش من البناء الرسمي");return}
@@ -2247,7 +2256,7 @@ async function checkUpdate(manual){
     }else if(manual)toast("✓ عندك آخر نسخة");
   }catch(e){if(manual)toast("📴 مش قادر يشيك على التحديثات دلوقتي")}
 }
-const verCard=()=>`<div class="card row" style="margin-top:14px"><span>📱</span><div class="sp sm"><b>نسخة التطبيق</b><div class="xs muted ltr" style="text-align:right">1.0.${BLD.n||0}</div></div><button class="btn sm" data-a="chkupd">🔄 تحقق من التحديثات</button></div>`;
+const verCard=()=>`<div class="card row" style="margin-top:14px"><span>📱</span><div class="sp sm"><b>${WEB?"نسخة الويب":"نسخة التطبيق"}</b><div class="xs muted ltr" style="text-align:right">1.0.${BLD.n||0}</div></div><button class="btn sm" data-a="chkupd">🔄 ${WEB?"تحديث":"تحقق من التحديثات"}</button></div>`;
 function forceLogout(msg){S.session=null;S.auth=null;memPw=null;guest=false;R={tab:"login"};hist.length=0;closeAll();save();render();if(msg)toast(msg)}
 async function syncProd(manual){
   if(!S.session){DB.status="local";return}
