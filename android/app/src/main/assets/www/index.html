@@ -230,7 +230,7 @@ h1,h2,h3{margin:0}
 .wheel-fab b{position:absolute;top:-8px;right:-6px;background:var(--sale);color:#fff;font-size:10.5px;border-radius:99px;padding:0 6px;line-height:18px;animation:wiggle 1.6s ease-in-out infinite}
 .wheel-wrap{position:relative;width:300px;max-width:84vw;aspect-ratio:1;margin:6px auto 14px}
 .wheel-wrap svg{width:100%;height:100%;display:block;filter:drop-shadow(0 10px 22px rgba(0,0,0,.25))}
-.wheel-rot{transform-origin:150px 150px;transition:transform 5.2s cubic-bezier(.12,.75,.12,1)}
+.wheel-rot{transform-box:fill-box;transform-origin:center;transition:transform 5.2s cubic-bezier(.12,.75,.12,1)}
 .pointer{position:absolute;top:-10px;left:50%;transform:translateX(-50%);width:0;height:0;border-left:16px solid transparent;border-right:16px solid transparent;border-top:30px solid var(--sale);filter:drop-shadow(0 3px 3px rgba(0,0,0,.3));z-index:2}
 .pointer.tick{animation:wiggle .15s}
 .hub{position:absolute;inset:0;margin:auto;width:64px;height:64px;border-radius:50%;background:#fff;border:5px solid var(--gold);display:grid;place-items:center;font-weight:900;color:var(--deep);font-size:13px;box-shadow:0 4px 10px rgba(0,0,0,.25);direction:ltr}
@@ -498,6 +498,39 @@ input:focus,select:focus,textarea:focus{border-color:var(--accent);background:va
 .ib:active,.chip:active,.opt:active,.seg button:active,.card[data-a]:active,.row[data-a]:active{transform:scale(.95)}
 html{scroll-behavior:auto}
 @media (prefers-reduced-motion:reduce){#app[class*="nv-"] .main,#app[class*="nv-"] .main>*{animation:none!important}}
+/* sliding active pill in the bottom bar */
+.bnav{position:fixed}
+.bnav .pill{position:absolute;left:0;top:7px;width:46px;height:32px;border-radius:12px;background:var(--grad);box-shadow:0 8px 16px -6px rgba(10,160,110,.8);transition:transform .42s cubic-bezier(.34,1.3,.5,1),width .3s,opacity .2s;will-change:transform;pointer-events:none;z-index:0;opacity:0}
+.bnav button{z-index:1;transition:color .3s}
+.bnav button.on span,.bnav button.on.hit span{background:transparent!important;box-shadow:none!important;transform:translateY(-2px);transition:transform .35s cubic-bezier(.3,.7,.3,1.4),color .3s}
+.bnav button span{background:transparent}
+:root[data-fest] .bnav .pill{background:#fbe9d0;box-shadow:0 8px 16px -6px rgba(0,0,0,.4)}
+:root[data-fest] .bnav{background:linear-gradient(135deg,#a50d1e,#c8102e)!important;-webkit-backdrop-filter:none;backdrop-filter:none}
+:root[data-fest] body::before{mix-blend-mode:normal;will-change:transform}
+/* ===== discount wheel (redesign) ===== */
+:root{--w1:#0a8f61;--w2:#fff6e0;--w2t:#7a4b00;--w3:#f5b800;--w3t:#4a3000;--w-rim:#0b3d2b;--w-ptr:#d1352b}
+:root[data-fest]{--w1:#c8102e;--w2:#fff3e6;--w2t:#8c0512;--w3:#f5b800;--w3t:#5a1a00;--w-rim:#6e0a14;--w-ptr:#1f7a3a}
+.wheel-fab{position:fixed;left:14px;bottom:calc(96px + env(safe-area-inset-bottom));z-index:26;width:auto;height:48px;padding:0 14px 0 6px;border-radius:99px;display:flex;align-items:center;gap:8px;
+ background:linear-gradient(135deg,#ffd75e,#f5b800);color:#3a2600;font-size:inherit;box-shadow:0 10px 22px -8px rgba(160,110,0,.7),inset 0 1px 0 rgba(255,255,255,.6);animation:wfIn .5s cubic-bezier(.3,1.4,.5,1) both}
+.wheel-fab .wf-w{width:38px;height:38px;flex:none;display:block;animation:spinSlow 9s linear infinite}
+.wheel-fab .wf-w svg{width:100%;height:100%;display:block}
+.wheel-fab .wf-t{animation:none;display:flex;flex-direction:column;line-height:1.15;text-align:right}
+.wheel-fab .wf-t b{font-size:13px;font-weight:700}
+.wheel-fab .wf-t small{font-size:10px;opacity:.75}
+.wheel-fab:active{transform:scale(.94)}
+.wheel-fab b{position:static;background:none;color:inherit;padding:0;animation:none;line-height:1.15}
+@keyframes wfIn{from{opacity:0;transform:translateY(16px) scale(.8)}}
+.wheel-wrap{width:310px;max-width:86vw;margin:18px auto 16px}
+.wheel-wrap>svg:not(.pointer){filter:drop-shadow(0 16px 26px rgba(0,0,0,.28))}
+.wheel-wrap .bulb{fill:#fff8d6;animation:bulb 1.2s ease-in-out infinite}
+.wheel-wrap .bulb:nth-of-type(2n){animation-delay:.6s}
+@keyframes bulb{50%{fill:#ffcf3a;opacity:.55}}
+.wheel-wrap svg.pointer{position:absolute;top:-16px;left:50%;width:36px;height:46px;transform:translateX(-50%);transform-origin:50% 30%;border:0;filter:drop-shadow(0 4px 4px rgba(0,0,0,.3));z-index:2}
+.wheel-wrap svg.pointer.tick{animation:ptrTick .16s ease-out}
+@keyframes ptrTick{40%{transform:translateX(-50%) rotate(-14deg)}}
+.wheel-wrap .hub{width:70px;height:70px;background:radial-gradient(circle at 35% 30%,#fff,#f1ece2);border:5px solid #f2b705;box-shadow:0 6px 14px rgba(0,0,0,.3),inset 0 -3px 6px rgba(0,0,0,.08)}
+.wheel-wrap .hub span{font-weight:700;font-size:15px;color:var(--w1);letter-spacing:.3px}
+.wheel-wrap .hub i{font-style:normal;color:#f2b705}
 </style>
 </head>
 <body>
@@ -2385,7 +2418,7 @@ const dbBadge=()=>S.session&&S.session.offline?`<span class="tag t-gold">📴 ب
 /* ================= ROUTER ================= */
 let R={tab:"home"};const hist=[];
 function go(tab,extra){NAV="fwd";hist.push(R);R=Object.assign({tab},extra||{});render();window.scrollTo(0,0)}
-function tabTo(tab){const bs=[...document.querySelectorAll(".bnav button")].map(b=>b.dataset.v),a=bs.indexOf(R.root||R.tab),b=bs.indexOf(tab);NAV=a<0||b<0||a===b?"fade":b>a?"l":"r";hist.length=0;R={tab};render();window.scrollTo(0,0)}
+function tabTo(tab){const bs=[...document.querySelectorAll(".bnav button")].map(b=>b.dataset.v),a=bs.indexOf(R.root||R.tab),b=bs.indexOf(tab);NAV=a<0||b<0||a===b?"fade":b>a?"l":"r";hist.length=0;R={tab};navPreview(tab);requestAnimationFrame(()=>setTimeout(()=>{render();window.scrollTo(0,0)},16))}
 function back(){
   const ov=$("#ovs").lastElementChild;
   if(ov){closeSheet();return true}
@@ -2409,21 +2442,35 @@ function festApply(){const on=!!(S.shopSet&&S.shopSet.fest==="1");const d=docume
 let NAV="";
 /* tab / page transition: slide toward the tapped tab (RTL), push for drill-in, reverse for back */
 function navAnim(app){const k=NAV;NAV="";app.classList.remove("nv-l","nv-r","nv-fwd","nv-back","nv-fade");if(!k||matchMedia("(prefers-reduced-motion: reduce)").matches)return;void app.offsetWidth;app.classList.add("nv-"+k)}
+/* bottom bar stays the same element between renders so its active pill can slide from tab to tab */
+const navKeys=n=>[...n.querySelectorAll("button")].map(b=>b.dataset.v).join();
+function placePill(nav,instant){const pill=nav&&nav.querySelector(".pill"),on=nav&&nav.querySelector("button.on span");if(!pill)return;if(!on){pill.style.opacity=0;return}
+  const nr=nav.getBoundingClientRect(),r=on.getBoundingClientRect();if(instant)pill.style.transition="none";
+  pill.style.width=r.width+"px";pill.style.height=r.height+"px";pill.style.top=(r.top-nr.top)+"px";pill.style.transform=`translateX(${r.left-nr.left}px)`;pill.style.opacity=1;
+  if(instant){void pill.offsetWidth;pill.style.transition=""}}
+function pillX(nav){const op=nav&&nav.querySelector(".pill");return op&&op.style.opacity==="1"?new DOMMatrix(getComputedStyle(op).transform).m41:null}
+function keepNav(app,oldNav,pillFrom){const nn=app.querySelector(".bnav");if(!nn)return;
+  /* the old bar is gone (moving or replacing a node cancels CSS transitions), so slide the new pill from where the old one was */
+  const from=pillFrom!=null&&navKeys(oldNav)===navKeys(nn)?pillFrom:null;
+  placePill(nn,true);const np=nn.querySelector(".pill");
+  if(from!=null&&np&&np.animate&&!RM){const to=new DOMMatrix(getComputedStyle(np).transform).m41;if(Math.abs(to-from)>1)np.animate([{transform:`translateX(${from}px)`},{transform:`translateX(${to}px)`}],{duration:380,easing:"cubic-bezier(.34,1.3,.5,1)"})}}
+function navPreview(tab){const nav=document.querySelector(".bnav");if(!nav)return;nav.querySelectorAll("button").forEach(b=>b.classList.toggle("on",b.dataset.v===tab));placePill(nav)}
+addEventListener("resize",()=>placePill(document.querySelector(".bnav"),true));
 function render(){
   document.documentElement.dataset.theme=S.theme;festApply();
-  const app=$("#app");
+  const app=$("#app");const oldNav=app.querySelector(".bnav"),pillFrom=pillX(oldNav);
   const vk=(S.session?S.session.type:"none")+"|"+(R.tab||"")+"|"+(R.x||"");app.classList.toggle("still",vk===lastView);lastView=vk;
   if(!S.session&&!guest)return app.innerHTML=loginView();
   if(isStaff())app.innerHTML=adminShell();
   else app.innerHTML=custShell();
-  navAnim(app);
+  keepNav(app,oldNav,pillFrom);navAnim(app);
   save();
 }
 function topbar(title,opts={}){
   const bk=hist.length?`<button class="ib" data-a="back">${ic("back")}</button>`:"";
   return `<header class="top${opts.cls?" "+opts.cls:""}">${bk}${opts.logo?`<span class="logo">B<i>&amp;</i>M</span>`:""}<h1>${title}</h1>${opts.right||""}</header>`;
 }
-window.ic=ic;function bnav(items){return `<nav class="bnav">${items.map(([k,ic,l,dot])=>`<button class="${R.tab===k||(R.root===k)?"on":""}" data-a="tab" data-v="${k}"><span>${ICP[ic]?window.ic(ic):ic}</span>${l}${dot?`<i class="dot">${dot}</i>`:""}</button>`).join("")}</nav>`}
+window.ic=ic;function bnav(items){return `<nav class="bnav"><i class="pill"></i>${items.map(([k,ic,l,dot])=>`<button class="${R.tab===k||(R.root===k)?"on":""}" data-a="tab" data-v="${k}"><span>${ICP[ic]?window.ic(ic):ic}</span>${l}${dot?`<i class="dot">${dot}</i>`:""}</button>`).join("")}</nav>`}
 
 /* ---------- LOGIN ---------- */
 let loginMode="login";
@@ -2504,7 +2551,7 @@ function custHome(){
    <div class="hscroll anim">${offers.map(pcard).join("")}</div>
    <div class="sec"><h2>الأكثر مبيعاً</h2></div>
    <div class="pgrid anim">${best.map(pcard).join("")}</div>
-  </main>${spunToday()?"":`<button class="wheel-fab" data-a="wheel"><span>🎡</span><b>اكسب</b></button>`}`;
+  </main>${spunToday()?"":`<button class="wheel-fab" data-a="wheel" aria-label="عجلة الحظ"><span class="wf-w">${wheelSVG(true)}</span><span class="wf-t"><b>لفّة اليوم</b><small>جايزة مستنياك</small></span></button>`}`;
 }
 function custCats(){
   return topbar("الأقسام")+`<main class="main"><div class="col anim">${cCats().map(([k,n,e])=>{const c=cProds().filter(p=>p.c===k).length;return `<button class="card row" data-a="go" data-v="cat" data-x="${k}"><span class="ico" style="font-size:28px;background:var(--c-${k})">${e}</span><div class="sp" style="text-align:start"><b>${n}</b><div class="xs muted">${c} منتج</div></div><span class="muted">←</span></button>`}).join("")}</div></main>`;
@@ -2992,7 +3039,7 @@ function aSettings(){
 }
 
 /* ================= EFFECTS ================= */
-const RM=window.matchMedia&&matchMedia("(prefers-reduced-motion: reduce)").matches;
+var RM=window.matchMedia&&matchMedia("(prefers-reduced-motion: reduce)").matches;
 function cartHit(){
   document.querySelectorAll('[data-a=tab][data-v=cart]').forEach(b=>{
     b.classList.remove("hit");void b.offsetWidth;b.classList.add("hit");
@@ -3037,25 +3084,28 @@ const PRIZES=[
 ];
 const dayKey=()=>new Date().toDateString();
 const spunToday=()=>S.lastSpin===dayKey();
-function wheelSVG(){
-  const n=PRIZES.length,R=150,a=360/n;let g="";
+function wheelSVG(mini){
+  const n=PRIZES.length,R=150,a=360/n,F=["var(--w1)","var(--w2)","var(--w1)","var(--w3)"],T=["#fff","var(--w2t)","#fff","var(--w3t)"];let g="";
   PRIZES.forEach((p,i)=>{const s0=(i*a-90-a/2)*Math.PI/180,s1=((i+1)*a-90-a/2)*Math.PI/180;
     const x0=R+R*Math.cos(s0),y0=R+R*Math.sin(s0),x1=R+R*Math.cos(s1),y1=R+R*Math.sin(s1);
-    g+=`<path d="M${R},${R} L${x0},${y0} A${R},${R} 0 0,1 ${x1},${y1} Z" fill="${p.c}" stroke="#fff" stroke-width="3"/>`;
-    g+=`<g transform="rotate(${i*a} ${R} ${R})"><text x="${R}" y="48" text-anchor="middle" fill="#fff" font-size="15" font-weight="900" font-family="Cairo,Tahoma,sans-serif">${p.l.split(" ")[0]}</text><text x="${R}" y="68" text-anchor="middle" fill="#fff" font-size="13" font-weight="700" font-family="Cairo,Tahoma,sans-serif">${p.l.split(" ").slice(1).join(" ")}</text></g>`});
-  let dots="";for(let i=0;i<24;i++){const t=i*15*Math.PI/180;dots+=`<circle cx="${R+141*Math.cos(t)}" cy="${R+141*Math.sin(t)}" r="3.5" fill="#fff" opacity=".9"/>`}
-  return `<svg viewBox="-6 -6 312 312"><circle cx="150" cy="150" r="156" fill="#0c4a26"/><g class="wheel-rot" id="wrot">${g}</g>${dots}</svg>`;
+    g+=`<path d="M${R},${R} L${x0},${y0} A${R},${R} 0 0,1 ${x1},${y1} Z" style="fill:${F[i%4]}"/>`;
+    if(!mini){const w=p.l.split(" ");g+=`<g transform="rotate(${i*a} ${R} ${R})" style="fill:${T[i%4]}" font-family="Readex,Tahoma,sans-serif" text-anchor="middle"><text x="${R}" y="${w.length>1?52:62}" font-size="${w[0].length>5?14:17}" font-weight="700">${esc(w[0])}</text>${w.length>1?`<text x="${R}" y="72" font-size="13" font-weight="500" opacity=".92">${esc(w.slice(1).join(" "))}</text>`:""}</g>`}});
+  let sep="";for(let i=0;i<n;i++){const t=(i*a-90-a/2)*Math.PI/180;sep+=`<line x1="${R}" y1="${R}" x2="${R+R*Math.cos(t)}" y2="${R+R*Math.sin(t)}" stroke="rgba(255,255,255,.55)" stroke-width="${mini?6:2}"/>`}
+  let dots="";if(!mini)for(let i=0;i<16;i++){const t=i*22.5*Math.PI/180;dots+=`<circle class="bulb" cx="${R+157*Math.cos(t)}" cy="${R+157*Math.sin(t)}" r="4.2"/>`}
+  return `<svg viewBox="-14 -14 328 328"><defs><radialGradient id="wrim${mini?"m":""}" cx="50%" cy="35%" r="70%"><stop offset="0" stop-color="#ffe08a"/><stop offset=".6" stop-color="#f2b705"/><stop offset="1" stop-color="#b07800"/></radialGradient></defs>
+   <circle cx="150" cy="150" r="${mini?162:164}" fill="url(#wrim${mini?"m":""})"/><circle cx="150" cy="150" r="152" style="fill:var(--w-rim)"/>
+   <g class="wheel-rot" ${mini?"":`id="wrot"`}>${g}${sep}<circle cx="150" cy="150" r="150" fill="none" stroke="rgba(0,0,0,.12)" stroke-width="2"/></g>${dots}${mini?`<circle cx="150" cy="150" r="34" fill="#fff"/><circle cx="150" cy="150" r="20" style="fill:var(--w1)"/>`:""}</svg>`;
 }
 let wheelDeg=0;
 function wheelSheet(){
   const done=spunToday();
   const s=sheet(`<h2 style="text-align:center">🎡 عجلة الحظ B&amp;M</h2><p class="sm muted" style="text-align:center;margin:-6px 0 4px">لفّة واحدة كل يوم – الجايزة بتتطبق على طلبك أوتوماتيك</p>
-   <div class="wheel-wrap"><div class="pointer" id="ptr"></div>${wheelSVG()}<div class="hub">B&amp;M</div></div>
+   <div class="wheel-wrap"><svg class="pointer" id="ptr" viewBox="0 0 40 52"><path d="M20 50 L4 16 A16 16 0 1 1 36 16 Z" fill="var(--w-ptr)" stroke="#fff" stroke-width="3"/><circle cx="20" cy="16" r="6" fill="#fff"/></svg>${wheelSVG()}<div class="hub"><span>B<i>&amp;</i>M</span></div></div>
    <div id="wres" style="text-align:center;min-height:40px">${done?`<div class="sm muted">لفّيت النهارده خلاص${S.coupon?` – جايزتك: <b>${esc(S.coupon.l)}</b>`:""}. استنى بكرة 😉</div>`:""}</div>
    <button class="btn gold blk" id="spin" ${done?"disabled":""} style="font-size:18px">${done?"اتلفّت النهارده ✓":"لف العجلة 🎡"}</button>
-   <button class="link xs" id="wreset" style="display:block;margin:10px auto 0;opacity:.6">إعادة المحاولة (وضع العرض)</button>`);
+   ${PROD?"":`<button class="link xs" id="wreset" style="display:block;margin:10px auto 0;opacity:.6">إعادة المحاولة (وضع العرض)</button>`}`);
   const rot=s.querySelector("#wrot");rot.style.transform=`rotate(${wheelDeg}deg)`;
-  s.querySelector("#wreset").onclick=()=>{S.lastSpin=null;S.coupon=null;save();closeSheet();render();wheelSheet()};
+  if(s.querySelector("#wreset"))s.querySelector("#wreset").onclick=()=>{S.lastSpin=null;S.coupon=null;save();closeSheet();render();wheelSheet()};
   s.querySelector("#spin").onclick=()=>{
     if(spunToday())return;const b=s.querySelector("#spin");b.disabled=true;b.textContent="بتلف… 🤞";
     const tot=PRIZES.reduce((a,p)=>a+p.w,0);let r=Math.random()*tot,k=0;for(;k<PRIZES.length;k++){r-=PRIZES[k].w;if(r<=0)break}k=Math.min(k,PRIZES.length-1);
