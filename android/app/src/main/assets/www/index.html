@@ -1892,7 +1892,7 @@ const tm=t=>new Date(t).toLocaleTimeString("ar-EG",{hour:"numeric",minute:"2-dig
 const dt=t=>new Date(t).toLocaleDateString("ar-EG",{weekday:"short",day:"numeric",month:"short"});
 const ago=t=>{const m=Math.round((Date.now()-t)/6e4);if(m<1)return"الآن";if(m<60)return`من ${m} دقيقة`;const h=Math.round(m/60);if(h<24)return`من ${h} ساعة`;return dt(t)};
 const startOf=d=>{const x=new Date();x.setHours(0,0,0,0);return x.getTime()-d*864e5};
-function toast(t){const el=$("#toast");el.textContent=t;el.hidden=false;clearTimeout(toast.t);toast.t=setTimeout(()=>el.hidden=true,2000)}
+function toast(t,ms){const el=$("#toast");el.textContent=t;el.hidden=false;clearTimeout(toast.t);toast.t=setTimeout(()=>el.hidden=true,ms||2000)}
 function beep(){try{const a=new(window.AudioContext||window.webkitAudioContext)(),o=a.createOscillator(),g=a.createGain();o.frequency.value=1250;g.gain.value=.05;o.connect(g);g.connect(a.destination);o.start();o.stop(a.currentTime+.07)}catch(e){}}
 function vib(){try{navigator.vibrate&&navigator.vibrate(20)}catch(e){}}
 const stTag=s=>s<0?`<span class="tag t-red">ملغي</span>`:`<span class="tag ${["t-gold","t-blue","t-blue","t-green"][s]}">${ST_ICON[s]} ${ST[s]}</span>`;
@@ -2233,9 +2233,10 @@ async function registerProd(){
 }
 /* ---------- Google sign-in (native Android account picker → server checks the Google token) ---------- */
 const canGoogle=()=>PROD&&!!CFG.googleClientId&&!!(window.BMNative&&window.BMNative.googleSignIn);
+function appLog(code,detail){try{if(PROD)fetch(API+"/log",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({code,detail:String(detail||"").slice(0,280)+" v"+((window.BM_BUILD||{}).n||"")})}).catch(()=>{})}catch(e){}}
 function googleStart(){if(!canGoogle())return toast("الدخول بجوجل مش متاح على الجهاز ده");toast("⏳ جاري فتح حسابات جوجل…");try{window.BMNative.googleSignIn(CFG.googleClientId)}catch(e){toast("حصل خطأ في الدخول بجوجل")}}
 window.bmGoogle=async(tok,err)=>{
-  if(err){delAfterGoogle=false;if(err!=="cancel")toast(err==="noaccount"?"مفيش حساب جوجل على الجهاز – ضيف حساب من الإعدادات":"الدخول بجوجل مكملش: "+err);return}
+  if(err){delAfterGoogle=false;appLog("GOOGLE_"+String(err).split(" ")[0],err);toast(err==="cancel"?"الدخول بجوجل اتقفل قبل ما يكمل – لو ماختارتش حساب جرّب تاني، ولو المشكلة فضلت ادخل برقم الموبايل":err==="noaccount"?"مفيش حساب جوجل على الجهاز – ضيف حساب من الإعدادات":"الدخول بجوجل مكملش: "+err,5000);return}
   if(delAfterGoogle){delAfterGoogle=false;const c=me();if(c){try{return await delAcctProd(c,{idToken:tok})}catch(e){return toast(aErr(e))}}}
   toast("⏳ جاري تسجيل الدخول…");
   try{

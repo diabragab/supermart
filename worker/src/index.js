@@ -180,6 +180,16 @@ const on = (method, path, fn, auth) => {
 };
 
 on("GET", "/", async () => json({ ok: true, app: "B&M API" }));
+/* app-side errors (e.g. Google sign-in failing on the phone) so they show up in the logs table; 8 per IP per 15 minutes */
+on("POST", "/log", async (c) => {
+  const b = await body(c.req);
+  const key = "log:" + (c.req.headers.get("cf-connecting-ip") || "?");
+  if (await tooMany(c.env, key)) return json({ ok: true });
+  await wrongTry(c.env, key);
+  await c.env.DB.prepare("INSERT INTO logs (t, path, code, detail) VALUES (?, 'app', ?, ?)")
+    .bind(now(), String(b.code || "APP").slice(0, 40), String(b.detail || "").slice(0, 300)).run();
+  return json({ ok: true });
+});
 
 on("GET", "/.well-known/assetlinks.json", async (c) => {
   const fps = String(c.env.APK_SHA256 || "").split(",").map((x) => x.trim()).filter(Boolean);
