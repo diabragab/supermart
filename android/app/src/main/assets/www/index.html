@@ -477,6 +477,27 @@ input:focus,select:focus,textarea:focus{border-color:var(--accent);background:va
  background-size:380px 240px;animation:festSnow 14s linear infinite;mix-blend-mode:screen}
 @keyframes festSnow{to{transform:translateY(50%)}}
 @media (prefers-reduced-motion:reduce){:root[data-fest] body::before{animation:none}}
+/* ===== smooth navigation ===== */
+#app.nv-l .main,#app.nv-l .hero-top{animation:nvL .34s cubic-bezier(.2,.8,.2,1) both}
+#app.nv-r .main,#app.nv-r .hero-top{animation:nvR .34s cubic-bezier(.2,.8,.2,1) both}
+#app.nv-fwd .main{animation:nvL .3s cubic-bezier(.2,.8,.2,1) both}
+#app.nv-back .main{animation:nvR .3s cubic-bezier(.2,.8,.2,1) both}
+#app.nv-fade .main{animation:fd .25s ease-out both}
+#app[class*="nv-"] .top>*:not(.ib){animation:fd .3s ease-out both}
+#app[class*="nv-"] .main>*{animation:none}
+#app.nv-l .main>*,#app.nv-r .main>*,#app.nv-fwd .main>*{animation:nvUp .42s cubic-bezier(.2,.8,.2,1) both}
+#app.nv-l .main>:nth-child(2),#app.nv-r .main>:nth-child(2),#app.nv-fwd .main>:nth-child(2){animation-delay:.04s}
+#app.nv-l .main>:nth-child(3),#app.nv-r .main>:nth-child(3),#app.nv-fwd .main>:nth-child(3){animation-delay:.08s}
+#app.nv-l .main>:nth-child(n+4),#app.nv-r .main>:nth-child(n+4),#app.nv-fwd .main>:nth-child(n+4){animation-delay:.12s}
+@keyframes nvL{from{opacity:0;transform:translateX(-28px)}}
+@keyframes nvR{from{opacity:0;transform:translateX(28px)}}
+@keyframes nvUp{from{opacity:0;transform:translateY(10px)}}
+.bnav button span{transition:background .3s,color .3s,transform .35s cubic-bezier(.3,.7,.3,1.4),box-shadow .3s}
+.bnav button:active span{transform:scale(.86)}
+.ib,.chip,.opt,.seg button,.card[data-a],.row[data-a]{transition:transform .15s ease}
+.ib:active,.chip:active,.opt:active,.seg button:active,.card[data-a]:active,.row[data-a]:active{transform:scale(.95)}
+html{scroll-behavior:auto}
+@media (prefers-reduced-motion:reduce){#app[class*="nv-"] .main,#app[class*="nv-"] .main>*{animation:none!important}}
 </style>
 </head>
 <body>
@@ -2363,12 +2384,12 @@ const dbBadge=()=>S.session&&S.session.offline?`<span class="tag t-gold">📴 ب
 
 /* ================= ROUTER ================= */
 let R={tab:"home"};const hist=[];
-function go(tab,extra){hist.push(R);R=Object.assign({tab},extra||{});render();window.scrollTo(0,0)}
-function tabTo(tab){hist.length=0;R={tab};render();window.scrollTo(0,0)}
+function go(tab,extra){NAV="fwd";hist.push(R);R=Object.assign({tab},extra||{});render();window.scrollTo(0,0)}
+function tabTo(tab){const bs=[...document.querySelectorAll(".bnav button")].map(b=>b.dataset.v),a=bs.indexOf(R.root||R.tab),b=bs.indexOf(tab);NAV=a<0||b<0||a===b?"fade":b>a?"l":"r";hist.length=0;R={tab};render();window.scrollTo(0,0)}
 function back(){
   const ov=$("#ovs").lastElementChild;
   if(ov){closeSheet();return true}
-  if(hist.length){R=hist.pop();render();return true}
+  if(hist.length){NAV="back";R=hist.pop();render();return true}
   const home=isStaff()?(S.session.role==="cashier"?"pos":"dash"):"home";
   if(S.session&&R.tab!==home){tabTo(home);return true}
   return false;
@@ -2385,6 +2406,9 @@ function closeAll(){$("#ovs").innerHTML=""}
 /* ================= RENDER ================= */
 let lastView="";
 function festApply(){const on=!!(S.shopSet&&S.shopSet.fest==="1");const d=document.documentElement;if(on)d.dataset.fest="1";else delete d.dataset.fest}
+let NAV="";
+/* tab / page transition: slide toward the tapped tab (RTL), push for drill-in, reverse for back */
+function navAnim(app){const k=NAV;NAV="";app.classList.remove("nv-l","nv-r","nv-fwd","nv-back","nv-fade");if(!k||matchMedia("(prefers-reduced-motion: reduce)").matches)return;void app.offsetWidth;app.classList.add("nv-"+k)}
 function render(){
   document.documentElement.dataset.theme=S.theme;festApply();
   const app=$("#app");
@@ -2392,6 +2416,7 @@ function render(){
   if(!S.session&&!guest)return app.innerHTML=loginView();
   if(isStaff())app.innerHTML=adminShell();
   else app.innerHTML=custShell();
+  navAnim(app);
   save();
 }
 function topbar(title,opts={}){
