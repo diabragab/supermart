@@ -586,6 +586,12 @@ body{overflow-x:hidden}
 .sheet-head h2{flex:1}
 .sheet-save{position:sticky;bottom:calc(-18px - env(safe-area-inset-bottom));z-index:5;margin:12px -16px 0;padding:10px 16px calc(12px + env(safe-area-inset-bottom));background:linear-gradient(transparent,var(--bg) 30%)}
 .sheet-save .btn{box-shadow:0 12px 24px -10px rgba(0,0,0,.35)}
+/* camera scanner */
+.scanbox{position:relative;border-radius:20px;overflow:hidden;background:#000;aspect-ratio:4/3}
+.scanbox video{width:100%;height:100%;object-fit:cover;display:block}
+.scanbox::after{content:"";position:absolute;inset:22% 10%;border:3px solid rgba(255,255,255,.9);border-radius:14px;box-shadow:0 0 0 999px rgba(0,0,0,.35)}
+.scanline{position:absolute;left:12%;right:12%;top:50%;height:2px;background:#ff3b3b;box-shadow:0 0 8px #ff3b3b;z-index:2;animation:scanY 1.6s ease-in-out infinite alternate}
+@keyframes scanY{from{top:26%}to{top:74%}}
 </style>
 </head>
 <body>
@@ -2910,7 +2916,7 @@ function aPos(){
   return topbar("الكاشير",{right:`<button data-a="net">${pill}</button><button class="ib" data-a="held">${ic("pause")}${P_().held.length?`<i class="dot">${P_().held.length}</i>`:""}</button>`})+`<main class="main" style="padding-bottom:150px">
    ${!S.shift.open?`<div class="card row" style="background:var(--sale-soft);border-color:transparent;margin-bottom:10px"><b class="sp sm">الوردية مقفولة</b><button class="btn sm pri" data-a="go" data-v="shift">افتح وردية</button></div>`:""}
    ${!S.online?`<div class="card sm" style="background:var(--warn-soft);border-color:transparent;margin-bottom:10px">📴 بتشتغل أوفلاين. الفواتير بتتحفظ على الجهاز وهتتزامن أول ما النت يرجع.</div>`:""}
-   <div class="pos-scan"><input id="scan" placeholder="📷 امسح الباركود أو اكتب اسم الصنف" autocomplete="off" value="${esc(posQ)}"><button class="btn pri" data-a="scango">إضافة</button></div>
+   <div class="pos-scan"><input id="scan" placeholder="📷 امسح الباركود أو اكتب اسم الصنف" autocomplete="off" value="${esc(posQ)}"><button class="btn" data-a="poscam" aria-label="كاميرا">📷</button><button class="btn pri" data-a="scango">إضافة</button></div>
    <div class="row xs muted" style="margin:6px 0 8px;flex-wrap:wrap;gap:6px">جرّب: ${["6224008156330","5449000131805","PLU-101","6223000851207"].map(c=>`<button class="tag t-gray ltr" data-a="scancode" data-v="${c}">${c}</button>`).join("")}</div>
    <div class="chips" style="margin-bottom:10px"><button class="chip ${posCat==="all"?"on":""}" data-a="pcat" data-v="all">الكل</button>${CATS.map(([k,nm])=>`<button class="chip ${posCat===k?"on":""}" data-a="pcat" data-v="${k}">${nm}</button>`).join("")}</div>
    <div class="tiles anim" id="tiles">${posTiles()}</div>
@@ -3042,7 +3048,7 @@ function orderNext(id){
 let invF="all",invQ="";
 function aInv(){
   if(R.x==="low"){invF="low";R.x=null}
-  return aTop("المخزون")+`<main class="main">${PROD?catCard().replace("margin-top:12px","margin-bottom:10px"):""}<div class="search"><span>${ic("search")}</span><input id="iq" placeholder="بحث بالاسم أو الباركود" value="${esc(invQ)}" autocomplete="off"></div>
+  return aTop("المخزون")+`<main class="main">${PROD?catCard().replace("margin-top:12px","margin-bottom:10px"):""}<div class="row" style="gap:8px"><div class="search sp"><span>${ic("search")}</span><input id="iq" placeholder="بحث بالاسم أو الباركود" value="${esc(invQ)}" autocomplete="off"></div><button class="btn pri" data-a="invscan" style="flex:none;height:48px">📷 امسح</button></div>
   <div class="chips" style="margin:10px 0">${[["all","الكل"],["low","منخفض"],["out","نفد"],["offer","عليه عرض"]].map(([k,n])=>`<button class="chip ${invF===k?"on":""}" data-a="invf" data-v="${k}">${n}</button>`).join("")}</div>
   <div class="grid2" style="margin-bottom:10px"><div class="kpi"><div class="l">قيمة المخزون (تكلفة)</div><div class="v num" style="font-size:18px">${fmt(S.products.reduce((a,p)=>a+p.cost*p.st,0))}</div></div><div class="kpi"><div class="l">عدد الأصناف</div><div class="v num" style="font-size:18px">${S.products.length}</div></div></div>
   <div class="card list" id="il">${invList()}</div>${can("inv")?`<button class="fab" data-a="newprod">+</button>`:""}</main>`;
@@ -3052,16 +3058,42 @@ function invList(){
   const l=S.products.filter(f[invF]).filter(p=>!invQ||p.n.includes(invQ)||p.bc.includes(invQ));
   return l.map(p=>`<button class="li" data-a="editp" data-v="${p.id}"><span class="ico">${pic(p)}</span><div class="sp" style="min-width:0"><b class="sm">${esc(p.n)}</b><div class="xs muted ltr" style="text-align:right">${p.bc}</div><div class="xs"><b style="color:var(--accent)">${fmt(price(p))}</b>${p.offer?` <s class="muted">${fmt0(p.p)}</s>`:""} <span class="muted">• تكلفة ${fmt(p.cost)}</span></div></div>${stockTag(p)}</button>`).join("")||`<div class="empty">مفيش نتايج</div>`;
 }
-function editProd(id){
+/* ---- camera barcode scanner: Android app = Google code scanner (native), browser = BarcodeDetector or ZXing ---- */
+let scanRes=null;
+window.bmScan=(code,err)=>{const r=scanRes;scanRes=null;if(!r)return;if(err&&err!=="cancel")toast("الكاميرا مش راضية تفتح: "+err);r(code||null)};
+function loadZX(){if(window.ZXing)return Promise.resolve();if(loadZX.p)return loadZX.p;return loadZX.p=new Promise((ok,no)=>{const sc=document.createElement("script");sc.src="lib/zxing/zxing.min.js";sc.onload=ok;sc.onerror=()=>{loadZX.p=null;no()};document.head.appendChild(sc)})}
+function scanBarcode(){
+  if(NAT().scanBarcode)return new Promise(res=>{scanRes=res;try{NAT().scanBarcode()}catch(e){scanRes=null;res(null)}});
+  return new Promise(async res=>{
+    if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){toast("الجهاز ده مش بيدعم الكاميرا من المتصفح");return res(null)}
+    let done=false,stream=null,zr=null;
+    const s=sheet(`<h2>📷 امسح الباركود</h2><p class="sm muted" style="margin:-4px 0 8px">وجّه الكاميرا على الباركود وخليه جوه الإطار.</p><div class="scanbox"><video id="scv" playsinline muted autoplay></video><i class="scanline"></i></div><button class="btn blk" id="scno" style="margin-top:10px">إلغاء</button>`);
+    const v=s.querySelector("#scv");
+    const fin=code=>{if(done)return;done=true;try{zr&&zr.reset()}catch(e){}if(stream)stream.getTracks().forEach(t=>t.stop());obs.disconnect();if(document.body.contains(s))closeSheet();if(code)vib();res(code||null)};
+    const obs=new MutationObserver(()=>{if(!document.body.contains(s))fin(null)});obs.observe($("#ovs"),{childList:true});
+    s.querySelector("#scno").onclick=()=>fin(null);
+    try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:"environment",width:{ideal:1280},height:{ideal:720}},audio:false})}catch(e){toast(e.name==="NotAllowedError"?"لازم تسمح بالكاميرا":"الكاميرا مش راضية تفتح");return fin(null)}
+    if(done){stream.getTracks().forEach(t=>t.stop());return}
+    v.srcObject=stream;try{await v.play()}catch(e){}
+    if("BarcodeDetector" in window){let det;try{det=new BarcodeDetector({formats:["ean_13","ean_8","upc_a","upc_e","code_128","code_39","itf","qr_code"]})}catch(e){det=null}
+      if(det){const tick=async()=>{if(done)return;try{const r=await det.detect(v);if(r&&r[0]&&r[0].rawValue)return fin(r[0].rawValue)}catch(e){}setTimeout(tick,150)};return tick()}}
+    try{await loadZX()}catch(e){toast("مقدرناش نشغّل قارئ الباركود");return fin(null)}
+    zr=new ZXing.BrowserMultiFormatReader();
+    zr.decodeOnceFromStream(stream,v).then(r=>fin(r&&r.getText())).catch(()=>{});
+  })}
+/* inventory: scan → open the product with that barcode, or start a new one with the barcode filled in */
+async function invScan(){if(!can("inv"))return toast("🔒 مش مسموح لصلاحيتك");const code=await scanBarcode();if(!code)return;
+  const p=S.products.find(x=>x.bc===code);if(p){editProd(p.id);toast("✓ "+p.n)}else{editProd(0,code);toast("باركود جديد – كمّل بيانات الصنف",3000)}}
+function editProd(id,newBc){
   const p=id?prod(id):{id:0,bc:"",n:"",c:"grocery",p:0,cost:0,e:"🛒",st:0,kg:false,offer:null,min:5};const st0=p.st,pr0=price(p);
   let nImg=null; /* data URL of a new photo, "" = remove the photo, null = unchanged */
   const sold=S.sales.filter(s=>s.t>=startOf(29)&&!s.ret).reduce((a,s)=>a+s.items.filter(i=>i.id===p.id).reduce((b,i)=>b+i.q,0),0);
   const s=sheet(`<div class="sheet-head"><h2>${id?"تعديل منتج":"منتج جديد"}</h2><button class="btn pri sm" id="esaveTop">💾 حفظ</button></div><div class="col">
    ${id?`<div class="card row"><span style="font-size:40px">${pic(p)}</span><div class="sp"><b>${esc(p.n)}</b><div class="xs muted">اتباع ${qty(p,r2(sold))} في آخر 30 يوم</div></div>${stockTag(p)}</div>
-   <div><label class="lbl">الباركود (امسح باركود المنتج الحقيقي)</label><input id="e_bc" class="ltr" value="${esc(p.bc)}" inputmode="numeric"></div>
+   <div><label class="lbl">الباركود (امسح باركود المنتج الحقيقي)</label><div class="row"><input id="e_bc" class="ltr sp" value="${esc(p.bc)}" inputmode="numeric" data-pid="${p.id}"><button type="button" class="btn" data-a="bcscan">📷 امسح</button></div></div>
    <div><span class="lbl">تعديل الرصيد السريع (جرد / توريد)</span><div class="row"><button class="btn" data-adj="-10">-10</button><button class="btn" data-adj="-1">-1</button><input id="e_st" type="number" value="${p.st}" style="text-align:center;font-weight:900;font-size:18px"><button class="btn" data-adj="1">+1</button><button class="btn" data-adj="10">+10</button></div></div>`:
    `<div class="row"><div style="width:80px"><label class="lbl">أيقونة</label><input id="e_e" value="${p.e}" style="text-align:center;font-size:22px"></div><div class="sp"><label class="lbl">اسم المنتج</label><input id="e_n" placeholder="مثلاً: فول مدمس 400 جم"></div></div>
-   <div><label class="lbl">الباركود</label><input id="e_bc" class="ltr" placeholder="622..." inputmode="numeric"></div>
+   <div><label class="lbl">الباركود</label><div class="row"><input id="e_bc" class="ltr sp" placeholder="622..." inputmode="numeric" data-pid="0" value="${esc(newBc||"")}"><button type="button" class="btn" data-a="bcscan">📷 امسح</button></div></div>
    <div><label class="lbl">القسم</label><select id="e_c">${CATS.map(([k,n])=>`<option value="${k}">${n}</option>`).join("")}</select></div>
    <div class="grid2"><div><label class="lbl">الرصيد الافتتاحي</label><input id="e_st" type="number" value="0"></div><div><label class="lbl">بيع بالوزن؟</label><select id="e_kg"><option value="">لا – بالقطعة</option><option value="1">نعم – بالكيلو</option></select></div></div>`}
    <div class="grid2"><div><label class="lbl">سعر البيع</label><input id="e_p" type="number" inputmode="decimal" value="${p.p||""}"></div><div><label class="lbl">سعر التكلفة</label><input id="e_cost" type="number" inputmode="decimal" value="${p.cost||""}"></div></div>
@@ -3312,6 +3344,9 @@ const A={
   ocancel:v=>{if(!can("orders"))return toast("🔒 مش مسموح لصلاحيتك");const o=S.orders.find(x=>x.id===v);o.st=-1;if(PROD){o.dirty=true;pushOrdersNow()}render();toast("تم رفض الطلب")},
   invf:v=>{invF=v;render()},
   editp:v=>editProd(+v),
+  invscan:()=>invScan(),
+  poscam:async()=>{const c=await scanBarcode();if(c)scan(c)},
+  bcscan:async()=>{const c=await scanBarcode();if(!c)return;const i=$("#e_bc");if(!i)return;i.value=c;const o=S.products.find(x=>x.bc===c);toast(o&&String(o.id)!==String(i.dataset.pid||"")?`⚠️ الباركود ده متسجل على: ${o.n}`:"✓ اتقرا الباركود",3000)},
   newprod:()=>{if(!can("inv"))return toast("🔒 مش مسموح لصلاحيتك");editProd(0)},
   po:v=>{closeSheet();toast(`📝 اتعمل طلب توريد لـ ${prod(+v).n} وبعتناه للمورد`)},
   rp:v=>{rp=+v;render()},

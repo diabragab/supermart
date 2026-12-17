@@ -54,6 +54,10 @@ import android.webkit.GeolocationPermissions;
 import android.content.pm.PackageManager;
 import java.util.Map;
 import com.google.firebase.messaging.FirebaseMessaging;
+import com.google.mlkit.vision.barcode.common.Barcode;
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanner;
+import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions;
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanning;
 
 public class MainActivity extends Activity {
     private WebView web;
@@ -92,6 +96,26 @@ public class MainActivity extends Activity {
     protected void onResume() { super.onResume(); live = this; }
     @Override
     protected void onDestroy() { if (live == this) live = null; super.onDestroy(); }
+    private void sendScan(String code, String err) {
+        String js = "window.bmScan&&window.bmScan(" + (code == null ? "null" : JSONObject.quote(code)) + "," + (err == null ? "null" : JSONObject.quote(err)) + ")";
+        web.post(() -> web.evaluateJavascript(js, null));
+    }
+    private void startScan() {
+        try {
+            GmsBarcodeScannerOptions o = new GmsBarcodeScannerOptions.Builder()
+                .setBarcodeFormats(Barcode.FORMAT_EAN_13, Barcode.FORMAT_EAN_8, Barcode.FORMAT_UPC_A, Barcode.FORMAT_UPC_E,
+                    Barcode.FORMAT_CODE_128, Barcode.FORMAT_CODE_39, Barcode.FORMAT_ITF, Barcode.FORMAT_QR_CODE)
+                .enableAutoZoom()
+                .build();
+            GmsBarcodeScanner sc = GmsBarcodeScanning.getClient(this, o);
+            sc.startScan()
+                .addOnSuccessListener(b -> sendScan(b.getRawValue(), null))
+                .addOnCanceledListener(() -> sendScan(null, "cancel"))
+                .addOnFailureListener(e -> sendScan(null, e.getClass().getSimpleName() + " " + e.getMessage()));
+        } catch (Exception e) {
+            sendScan(null, e.getClass().getSimpleName());
+        }
+    }
     private void getPushToken() {
         try {
             FirebaseMessaging.getInstance().getToken().addOnCompleteListener(t -> {
@@ -280,6 +304,9 @@ public class MainActivity extends Activity {
                 else getPushToken();
             });
         }
+        /** camera barcode scan; the result comes back through window.bmScan(code, error) */
+        @JavascriptInterface
+        public void scanBarcode() { runOnUiThread(MainActivity.this::startScan); }
         /** the page is ready: deliver a notification tap that opened the app */
         @JavascriptInterface
         public void ready() { runOnUiThread(MainActivity.this::sendOpen); }
