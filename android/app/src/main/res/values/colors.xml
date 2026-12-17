@@ -2,4 +2,5 @@
 <resources>
     <color name="brand">#089468</color>
     <color name="ic_bg">#960618</color>
+    <color name="notify">#C8102E</color>
 </resources>

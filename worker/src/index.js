@@ -75,6 +75,13 @@ async function checkPw(row, pw, env) {
   return false;
 }
 
+/* [lat, lng] inside Egypt-ish bounds, 5 decimals (about 1 m), or null */
+function geoOk(g) {
+  if (!Array.isArray(g) || g.length !== 2) return null;
+  const lat = +g[0], lng = +g[1];
+  if (!(lat > 20 && lat < 33 && lng > 24 && lng < 37)) return null;
+  return [Math.round(lat * 1e5) / 1e5, Math.round(lng * 1e5) / 1e5];
+}
 /* public view of a user row */
 function pubUser(r) {
   if (!r) return null;
@@ -85,6 +92,7 @@ function pubUser(r) {
   if (r.email) o.email = r.email;
   if (r.gsub) o.google = true;
   if (r.pw || r.fbe) o.hasPw = true;
+  if (r.geo) { try { o.geo = JSON.parse(r.geo); } catch (e) {} }
   return o;
 }
 const isStaff = (u) => u && STAFF.includes(u.role);
@@ -226,6 +234,7 @@ on("POST", "/auth/owner", async (c) => {
 on("POST", "/auth/register", async (c) => {
   const b = await body(c.req);
   const name = str(b.name, 60), phone = str(b.phone).replace(/\s/g, ""), email = lower(b.email), addr = str(b.addr, 300), pw = String(b.password || "");
+  const geo = geoOk(b.geo);
   if (name.length < 2) fail(400, "INVALID_NAME");
   if (!PHONE.test(phone)) fail(400, "INVALID_PHONE");
   if (email && !EMAIL.test(email)) fail(400, "INVALID_EMAIL");
@@ -234,8 +243,8 @@ on("POST", "/auth/register", async (c) => {
   try {
     await c.env.DB.batch([
       c.env.DB.prepare(BUMP),
-      c.env.DB.prepare(`INSERT INTO users (uid, role, name, phone, email, addr, pts, since, pw, upd) VALUES (?, 'customer', ?, ?, ?, ?, 50, ?, ?, ${SEQ})`)
-        .bind(uid, name, phone, email || null, JSON.stringify(addr ? [addr] : []), now(), await hashPw(pw, c.env)),
+      c.env.DB.prepare(`INSERT INTO users (uid, role, name, phone, email, addr, geo, pts, since, pw, upd) VALUES (?, 'customer', ?, ?, ?, ?, ?, 50, ?, ?, ${SEQ})`)
+        .bind(uid, name, phone, email || null, JSON.stringify(addr ? [addr] : []), addr && geo ? JSON.stringify([geo]) : null, now(), await hashPw(pw, c.env)),
     ]);
   } catch (e) {
     if (/UNIQUE|constraint/i.test(e.message)) fail(409, /email/.test(e.message) ? "EMAIL_EXISTS" : "PHONE_EXISTS");
@@ -323,9 +332,10 @@ on("PATCH", "/me", async (c) => {
   const name = b.name != null ? str(b.name, 60) : c.user.name;
   if (name.length < 1) fail(400, "INVALID_NAME");
   const addr = Array.isArray(b.addr) ? JSON.stringify(b.addr.slice(0, 10).map((a) => str(a, 300))) : c.user.addr;
+  const geo = Array.isArray(b.geo) ? JSON.stringify(b.geo.slice(0, 10).map(geoOk)) : c.user.geo;
   await c.env.DB.batch([
     c.env.DB.prepare(BUMP),
-    c.env.DB.prepare(`UPDATE users SET name = ?, addr = ?, upd = ${SEQ} WHERE uid = ?`).bind(name, addr, c.user.uid),
+    c.env.DB.prepare(`UPDATE users SET name = ?, addr = ?, geo = ?, upd = ${SEQ} WHERE uid = ?`).bind(name, addr, geo, c.user.uid),
   ]);
   return json({ ok: true });
 }, true);
@@ -503,7 +513,43 @@ on("GET", "/sync", async (c) => {
 }, "optional");
 
 /* ---------- orders ---------- */
-const ordOut = (r) => ({ id: r.id, uid: r.uid, phone: r.phone, name: r.name, addr: r.addr, type: r.type, pay: r.pay, items: r.items, sub: r.sub, fee: r.fee, disc: r.disc, coupon: r.coupon, total: r.total, st: r.st, note: r.note, t: r.t, bonus: r.bonus, u: r.u, ptsGiven: !!r.pts_given, payRef: r.pay_ref || "", paid: !!r.paid, upd: r.upd });
+const ordOut = (r) => ({ id: r.id, uid: r.uid, phone: r.phone, name: r.name, addr: r.addr, type: r.type, pay: r.pay, items: r.items, sub: r.sub, fee: r.fee, disc: r.disc, coupon: r.coupon, total: r.total, st: r.st, note: r.note, t: r.t, bonus: r.bonus, u: r.u, ptsGiven: !!r.pts_given, payRef: r.pay_ref || "", paid: !!r.paid, geo: r.geo || "", upd: r.upd });
+
+
+/* server-side price check: every line must have today's price (or the old price if it changed less than 15 minutes ago),
+   delivery fee / free-delivery limit / minimum order come from Settings, wheel discounts are capped */
+const r2 = (x) => Math.round(x * 100) / 100;
+async function checkPrices(env, o, itemsJson) {
+  let items;
+  try { items = JSON.parse(itemsJson); } catch (e) { fail(400, "INVALID_ORDER"); }
+  if (!Array.isArray(items) || !items.length || items.length > 200) fail(400, "INVALID_ORDER");
+  const ids = [...new Set(items.map(i => parseInt(i.id, 10)).filter(Number.isFinite))];
+  const rows = (await env.DB.prepare("SELECT p.id, p.d FROM products p, json_each(?) j WHERE p.id = j.value").bind(JSON.stringify(ids)).all()).results;
+  const P = new Map(rows.map(r => [r.id, JSON.parse(r.d)]));
+  const set = Object.fromEntries((await env.DB.prepare("SELECT k, v FROM meta WHERE k IN ('set.deliveryFee','set.freeOver','set.minOrder')").all()).results.map(r => [r.k.slice(4), r.v]));
+  const sn = (k, d) => (set[k] === undefined || set[k] === "" || isNaN(+set[k]) ? d : +set[k]);
+  const t = now();
+  let changed = false;
+  const out = items.map(i => {
+    const p = P.get(parseInt(i.id, 10)), q = Math.max(0, Math.min(999, num(i.q)));
+    if (!q) fail(400, "INVALID_ORDER");
+    let pr = num(i.p);
+    if (p) {
+      const cur = r2(p.offer || p.p);
+      const ok = new Set([cur, ...(Array.isArray(p.h) ? p.h.filter(h => t - h[0] < 15 * 6e4).map(h => r2(+h[1])) : [])]);
+      if (!ok.has(r2(pr))) { pr = cur; changed = true; }
+    }
+    return { id: i.id, n: str(p ? p.n : i.n, 120), e: str(p ? p.e : i.e, 8), q, p: pr };
+  });
+  const sub = r2(out.reduce((a, x) => a + x.p * x.q, 0));
+  const deliv = String(o.type || "") === "delivery";
+  let fee = deliv && sub < sn("freeOver", 300) ? sn("deliveryFee", 15) : 0;
+  if (fee && num(o.fee) === 0 && /توصيل/.test(String(o.coupon || ""))) fee = 0;   // free-delivery prize from the wheel
+  const disc = r2(Math.min(num(o.disc), sub, Math.max(50, sub * 0.15)));
+  const total = r2(Math.max(0, sub + fee - disc));
+  if (r2(num(o.sub)) !== sub || r2(num(o.fee)) !== fee || r2(num(o.total)) !== total) changed = true;
+  return { items: JSON.stringify(out), sub, fee, disc, total, changed, below: deliv && sn("minOrder", 0) > 0 && sub < sn("minOrder", 0) };
+}
 
 on("POST", "/orders", async (c) => {
   const me = c.user;
@@ -516,13 +562,16 @@ on("POST", "/orders", async (c) => {
   const pay = ["cash", "visa", "card", "instapay", "wallet"].includes(o.pay) ? o.pay : "cash";
   const ex = await c.env.DB.prepare("SELECT uid FROM orders WHERE id = ?").bind(id).first();
   if (ex) { if (ex.uid !== me.uid) fail(409, "ALREADY_EXISTS"); return json({ ok: true, again: true }); }
+  const chk = await checkPrices(c.env, o, items);
+  if (chk.below) fail(400, "BELOW_MIN_ORDER");
   await c.env.DB.batch([
     c.env.DB.prepare(BUMP),
-    c.env.DB.prepare(`INSERT INTO orders (id, uid, phone, name, addr, type, pay, items, sub, fee, disc, coupon, total, st, note, t, bonus, u, pay_ref, upd)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ${SEQ})`)
-      .bind(id, me.uid, me.phone, str(o.name, 60) || me.name, str(o.addr, 300), str(o.type, 20), pay, items, num(o.sub), num(o.fee), num(o.disc), str(o.coupon, 30) || null, num(o.total), str(o.note, 500), num(o.t) || now(), bonus, now(), str(o.payRef, 60) || null),
+    c.env.DB.prepare(`INSERT INTO orders (id, uid, phone, name, addr, type, pay, items, sub, fee, disc, coupon, total, st, note, t, bonus, u, pay_ref, geo, upd)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ${SEQ})`)
+      .bind(id, me.uid, me.phone, str(o.name, 60) || me.name, str(o.addr, 300), str(o.type, 20), pay, chk.items, chk.sub, chk.fee, chk.disc, str(o.coupon, 30) || null, chk.total, str(o.note, 500), num(o.t) || now(), bonus, now(), str(o.payRef, 60) || null, (() => { const g = geoOk(o.geo); return g ? g.join(",") : null; })()),
   ]);
-  return json({ ok: true, u: now() });
+  c.ctx.waitUntil(notifyRoles(c.env, ORDER_STAFF, "🛒 طلب جديد " + id, `${str(o.name, 60) || me.name} • ${chk.total} ج.م • ${String(o.type) === "delivery" ? "توصيل" : "استلام"}`, { go: "order", id }));
+  return json({ ok: true, u: now(), adj: chk.changed ? { items: JSON.parse(chk.items), sub: chk.sub, fee: chk.fee, disc: chk.disc, total: chk.total } : undefined });
 }, true);
 
 /* st change (customer: cancel a new order; order staff: move it along / deliver), payRef (customer), paid (staff) */
@@ -538,7 +587,7 @@ on("PATCH", "/orders/:id", async (c) => {
   }
   if (b.paid != null) {
     if (!staff) fail(403, "PERMISSION_DENIED");
-    await db.batch([db.prepare(BUMP), db.prepare(`UPDATE orders SET paid = ?, upd = ${SEQ} WHERE id = ?`).bind(b.paid ? 1 : 0, o.id)]);
+    await db.batch([db.prepare(BUMP), db.prepare(`UPDATE orders SET paid = ?, upd = ${SEQ} WHERE id = ?`).bind(b.paid ? 1 : 0, o.id)]);    if (b.paid && !o.paid) c.ctx.waitUntil(notify(c.env, [o.uid], "✅ التحويل وصل", `المحل أكد إن فلوس طلب ${o.id} وصلت`, { go: "order", id: o.id }));
   }
   if (b.st != null) {
     const st = parseInt(b.st, 10);
@@ -554,6 +603,10 @@ on("PATCH", "/orders/:id", async (c) => {
     }
     const r = await db.batch(q);
     if (!r[1].meta.changes) fail(409, "FAILED_PRECONDITION");
+    const msg = { 1: ["👨‍🍳 بنجهّز طلبك", "طلب " + o.id + " بيتجهّز دلوقتي"], 2: ["🛵 طلبك في الطريق", "طلب " + o.id + " خرج للتوصيل"],
+      3: ["✅ طلبك وصل", "شكراً إنك طلبت من B&M! النقاط اتضافت لحسابك"], [-1]: ["❌ الطلب اتلغى", "طلب " + o.id + " اتلغى"] }[st];
+    if (msg && staff && !mine) c.ctx.waitUntil(notify(c.env, [o.uid], msg[0], msg[1], { go: "order", id: o.id }));
+    if (st === -1 && mine && !staff) c.ctx.waitUntil(notifyRoles(c.env, ORDER_STAFF, "❌ العميل لغى الطلب", o.id + " – " + o.name, { go: "order", id: o.id }));
   }
   return json({ order: ordOut(await db.prepare("SELECT * FROM orders WHERE id = ?").bind(o.id).first()) });
 }, true);
@@ -678,7 +731,7 @@ on("POST", "/sales/:id/return", async (c) => {
 }, true);
 
 /* ---------- store settings (InstaPay address, …) ---------- */
-const SETTING_KEYS = ["instapay", "instapayName", "walletPhone", "deliveryFee", "minOrder", "fest"];
+const SETTING_KEYS = ["instapay", "instapayName", "walletPhone", "deliveryFee", "freeOver", "minOrder", "fest"];
 on("PUT", "/settings", async (c) => {
   need(c.user, ["owner", "manager"]);
   const b = await body(c.req), q = [];
@@ -687,12 +740,153 @@ on("PUT", "/settings", async (c) => {
   return json({ ok: true });
 }, true);
 
+
+
+/* ---------------- forgot password (customers): the shop sends a 6-digit code by WhatsApp / phone call ---------------- */
+async function findLogin(env, id) {
+  return PHONE.test(id) || /^01\d{9}$/.test(id)
+    ? await env.DB.prepare("SELECT * FROM users WHERE phone = ? AND role = 'customer'").bind(id).first()
+    : id.includes("@") ? await env.DB.prepare("SELECT * FROM users WHERE email = ? AND role = 'customer'").bind(id).first() : null;
+}
+on("POST", "/auth/forgot", async (c) => {
+  const id = lower((await body(c.req)).id);
+  if (!id) fail(400, "MISSING_IDENTIFIER");
+  const key = "forgot:" + (c.req.headers.get("cf-connecting-ip") || "?");
+  if (await tooMany(c.env, key)) fail(429, "TOO_MANY_ATTEMPTS_TRY_LATER");
+  await wrongTry(c.env, key);
+  const row = await findLogin(c.env, id);
+  if (row) {
+    const code = String(100000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 900000));
+    await c.env.DB.batch([
+      c.env.DB.prepare("INSERT OR REPLACE INTO resets (uid, code, exp, t) VALUES (?, ?, ?, ?)").bind(row.uid, code, now() + 864e5, now()),
+      c.env.DB.prepare(BUMP),
+    ]);
+    c.ctx.waitUntil(notifyRoles(c.env, ["owner", "manager"], "🔑 عميل نسي كلمة السر", `${row.name} – ${row.phone}. ابعتله الكود من الإعدادات > نسيت كلمة السر`, { go: "resets" }));
+  }
+  return json({ ok: true });   // same answer whether or not the account exists
+});
+on("POST", "/auth/reset", async (c) => {
+  const b = await body(c.req), id = lower(b.id), code = str(b.code, 10), pw = String(b.password || "");
+  if (pw.length < 6) fail(400, "WEAK_PASSWORD");
+  const key = "reset:" + id;
+  if (await tooMany(c.env, key)) fail(429, "TOO_MANY_ATTEMPTS_TRY_LATER");
+  const row = await findLogin(c.env, id);
+  const r = row && await c.env.DB.prepare("SELECT * FROM resets WHERE uid = ? AND exp > ?").bind(row.uid, now()).first();
+  if (!r || r.code !== code) { await wrongTry(c.env, key); fail(400, "INVALID_CODE"); }
+  await c.env.DB.batch([
+    c.env.DB.prepare("UPDATE users SET pw = ?, fbe = NULL WHERE uid = ?").bind(await hashPw(pw, c.env), row.uid),
+    c.env.DB.prepare("DELETE FROM sessions WHERE uid = ?").bind(row.uid),
+    c.env.DB.prepare("DELETE FROM resets WHERE uid = ?").bind(row.uid),
+  ]);
+  return signedIn(c.env, Object.assign({}, row, { pw: "x" }));
+});
+on("GET", "/resets", async (c) => {
+  need(c.user, ["owner", "manager"]);
+  const r = await c.env.DB.prepare("SELECT r.uid, r.code, r.t, u.name, u.phone FROM resets r JOIN users u ON u.uid = r.uid WHERE r.exp > ? ORDER BY r.t DESC").bind(now()).all();
+  return json({ resets: r.results });
+}, true);
+on("DELETE", "/resets/:uid", async (c) => {
+  need(c.user, ["owner", "manager"]);
+  await c.env.DB.prepare("DELETE FROM resets WHERE uid = ?").bind(c.p.uid).run();
+  return json({ ok: true });
+}, true);
+
+/* ---------------- push notifications (Firebase Cloud Messaging HTTP v1, service account in secret FCM_SA) ---------------- */
+on("POST", "/me/push", async (c) => {
+  const b = await body(c.req), tok = str(b.token, 300);
+  if (!tok) fail(400, "MISSING_TOKEN");
+  if (b.off) await c.env.DB.prepare("DELETE FROM push WHERE token = ?").bind(tok).run();
+  else await c.env.DB.prepare("INSERT OR REPLACE INTO push (token, uid, t) VALUES (?, ?, ?)").bind(tok, c.user.uid, now()).run();
+  return json({ ok: true });
+}, true);
+let fcmTok = null, fcmExp = 0;
+async function fcmAccess(env) {
+  if (fcmTok && Date.now() < fcmExp) return fcmTok;
+  const sa = JSON.parse(env.FCM_SA);
+  const enc = (o) => b64u.enc(new TextEncoder().encode(JSON.stringify(o)));
+  const iat = Math.floor(Date.now() / 1000);
+  const unsigned = enc({ alg: "RS256", typ: "JWT" }) + "." + enc({ iss: sa.client_email, scope: "https://www.googleapis.com/auth/firebase.messaging", aud: "https://oauth2.googleapis.com/token", iat, exp: iat + 3600 });
+  const der = Uint8Array.from(atob(sa.private_key.replace(/-----[^-]+-----|\s/g, "")), (ch) => ch.charCodeAt(0));
+  const key = await crypto.subtle.importKey("pkcs8", der, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["sign"]);
+  const sig = new Uint8Array(await crypto.subtle.sign("RSASSA-PKCS1-v1_5", key, new TextEncoder().encode(unsigned)));
+  const r = await fetch("https://oauth2.googleapis.com/token", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: "grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion=" + unsigned + "." + b64u.enc(sig) });
+  const j = await r.json();
+  if (!j.access_token) throw new Error("fcm auth " + r.status);
+  fcmTok = j.access_token; fcmExp = Date.now() + 50 * 6e4;
+  return fcmTok;
+}
+async function notify(env, uids, title, text, data) {
+  if (!env.FCM_SA || !uids.length) return;
+  try {
+    const rows = (await env.DB.prepare("SELECT token FROM push p, json_each(?) j WHERE p.uid = j.value").bind(JSON.stringify(uids)).all()).results;
+    if (!rows.length) return;
+    const at = await fcmAccess(env), project = JSON.parse(env.FCM_SA).project_id;
+    await Promise.all(rows.slice(0, 40).map(async ({ token }) => {
+      const r = await fetch(`https://fcm.googleapis.com/v1/projects/${project}/messages:send`, { method: "POST",
+        headers: { Authorization: "Bearer " + at, "Content-Type": "application/json" },
+        body: JSON.stringify({ message: { token, notification: { title, body: text },
+          data: Object.fromEntries(Object.entries(data || {}).map(([k, v]) => [k, String(v)])),
+          android: { priority: "high", notification: { channel_id: "orders", sound: "default" } } } }) });
+      if (r.status === 404 || r.status === 400) await env.DB.prepare("DELETE FROM push WHERE token = ?").bind(token).run();
+    }));
+  } catch (e) {
+    await env.DB.prepare("INSERT INTO logs (t, path, code, detail) VALUES (?, 'push', 'PUSH_FAILED', ?)").bind(now(), String(e && e.message || e).slice(0, 300)).run();
+  }
+}
+async function notifyRoles(env, roles, title, text, data) {
+  const r = await env.DB.prepare("SELECT uid FROM users u, json_each(?) j WHERE u.role = j.value").bind(JSON.stringify(roles)).all();
+  await notify(env, r.results.map((x) => x.uid), title, text, data);
+}
+
+/* ---------------- daily backup: every table as gzip JSON in KV (kept 30 days); D1 Time Travel also keeps 7 days ---------------- */
+const BACKUP_TABLES = ["users", "meta", "orders", "products", "sales", "creds", "pimg"];
+async function gz(text) {
+  const cs = new Blob([text]).stream().pipeThrough(new CompressionStream("gzip"));
+  return await new Response(cs).arrayBuffer();
+}
+async function runBackup(env) {
+  if (!env.BACKUP) return { ok: false };
+  const day = new Date().toISOString().slice(0, 10), out = {};
+  for (const t of BACKUP_TABLES) {
+    const rows = (await env.DB.prepare("SELECT * FROM " + t).all()).results;
+    const buf = await gz(JSON.stringify(rows));
+    await env.BACKUP.put(`bk/${day}/${t}.json.gz`, buf, { expirationTtl: 30 * 86400, metadata: { rows: rows.length, t: now() } });
+    out[t] = rows.length;
+  }
+  await env.BACKUP.put("bk/last", JSON.stringify({ day, t: now(), rows: out }));
+  return { ok: true, day, rows: out };
+}
+on("GET", "/backup", async (c) => {
+  need(c.user, ["owner"]);
+  const last = c.env.BACKUP ? await c.env.BACKUP.get("bk/last", "json") : null;
+  const list = c.env.BACKUP ? (await c.env.BACKUP.list({ prefix: "bk/" })).keys.map(k => k.name).filter(n => n.endsWith("/users.json.gz")).map(n => n.split("/")[1]) : [];
+  return json({ last, days: list });
+}, true);
+on("POST", "/backup", async (c) => { need(c.user, ["owner"]); return json(await runBackup(c.env)); }, true);
+
 /* ================= entry ================= */
 export default {
   async fetch(req, env, ctx) {
     if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
     const url = new URL(req.url);
     /* the same app as a website (manager on iPhone / any browser) at /app/, files from android/.../assets/www */
+    /* map tiles for the address picker: OpenStreetMap through here (proper User-Agent + Referer, cached a week at the edge) */
+    const tm = url.pathname.match(/^\/tile\/(\d{1,2})\/(\d+)\/(\d+)\.png$/);
+    if (tm && req.method === "GET") {
+      const [z, x, y] = tm.slice(1).map(Number);
+      const n = 2 ** z, lon = (x / n) * 360 - 180, lat = (Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / n))) * 180) / Math.PI;
+      if (z > 19 || x >= n || y >= n || (z >= 8 && !(lat > 21 && lat < 33 && lon > 23 && lon < 38))) return new Response("", { status: 404 });
+      const cache = caches.default, key = new Request("https://tiles.bm/" + z + "/" + x + "/" + y + ".png");
+      let r = await cache.match(key);
+      if (!r) {
+        const up = await fetch(`https://tile.openstreetmap.org/${z}/${x}/${y}.png`, { headers: { "User-Agent": "BM-Supermarket/1.0 (+https://bm-api.diab-ragab.workers.dev/app/)", Referer: "https://bm-api.diab-ragab.workers.dev/app/" } });
+        if (!up.ok) return new Response("", { status: up.status });
+        r = new Response(up.body, { headers: { "Content-Type": "image/png", "Cache-Control": "public, max-age=604800", "Access-Control-Allow-Origin": "*" } });
+        ctx.waitUntil(cache.put(key, r.clone()));
+      }
+      return r;
+    }
     if (url.pathname === "/app") return Response.redirect(url.origin + "/app/", 301);
     if (url.pathname.startsWith("/app/") && env.ASSETS && (req.method === "GET" || req.method === "HEAD")) {
       const sub = url.pathname.slice(4) === "/" ? "/index.html" : url.pathname.slice(4);
@@ -733,5 +927,8 @@ export default {
       env.DB.prepare("DELETE FROM tries WHERE reset < ?").bind(now()),
       env.DB.prepare("DELETE FROM logs WHERE t < ?").bind(now() - 14 * 864e5),
     ]);
+    try { await runBackup(env); } catch (e) {
+      await env.DB.prepare("INSERT INTO logs (t, path, code, detail) VALUES (?, 'cron', 'BACKUP_FAILED', ?)").bind(now(), String(e && e.message || e).slice(0, 300)).run();
+    }
   },
 };

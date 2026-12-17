@@ -574,6 +574,13 @@ body{overflow-x:hidden}
 .wheel-fab .wf-t{transition:max-width .25s,opacity .2s;max-width:120px;overflow:hidden;white-space:nowrap}
 .wheel-fab.mini{padding:0 5px;gap:0}
 .wheel-fab.mini .wf-t{max-width:0;opacity:0}
+/* map picker */
+.mapsheet{padding-bottom:calc(14px + env(safe-area-inset-bottom))}
+.mapbox{position:relative;height:min(52vh,380px);border-radius:20px;overflow:hidden;background:var(--sunk);box-shadow:inset 0 0 0 1px var(--line)}
+#gmap{position:absolute;inset:0}
+.mappin{position:absolute;left:50%;top:50%;transform:translate(-50%,-100%);font-size:40px;z-index:500;pointer-events:none;filter:drop-shadow(0 4px 4px rgba(0,0,0,.35));animation:pop .4s}
+.maploc{position:absolute;bottom:12px;right:12px;z-index:500;background:var(--surface);box-shadow:var(--sh1)}
+.geo-ok{color:var(--accent);font-weight:700}
 </style>
 </head>
 <body>
@@ -2080,7 +2087,7 @@ const AERR={INVALID_LOGIN_CREDENTIALS:"البيانات أو كلمة السر �
   INVALID_PHONE:"رقم الموبايل لازم يكون 11 رقم ويبدأ بـ 010 أو 011 أو 012 أو 015",INVALID_EMAIL:"الإيميل مش صحيح",INVALID_NAME:"اكتب الاسم",INVALID_INPUT:"راجع البيانات",
   USE_GOOGLE:"الحساب ده متسجل بجوجل – اضغط \"المتابعة بحساب جوجل\"",WRONG_ACCOUNT:"الحساب اللي اخترته مش هو الحساب ده",INVALID_IDP_RESPONSE:"الدخول بجوجل مكملش – جرّب تاني",
   SESSION_EXPIRED:"انتهت الجلسة – سجّل دخولك تاني",SIGN_IN_REQUIRED:"سجّل دخولك الأول",PERMISSION_DENIED:"مش مسموح لصلاحيتك",FAILED_PRECONDITION:"حالة الطلب اتغيرت – اتحدثت",
-  UNKNOWN_KEY:"مفتاح الدخول ده مش متسجل – ادخل بكلمة السر",CHALLENGE_EXPIRED:"الوقت خلص – جرّب تاني",INVALID_IMAGE:"الصورة مش مقبولة",NOT_FOUND:"مش موجود"};
+  INVALID_CODE:"الكود غلط أو خلص – اطلب كود جديد",MISSING_IDENTIFIER:"اكتب رقم الموبايل أو الإيميل",UNKNOWN_KEY:"مفتاح الدخول ده مش متسجل – ادخل بكلمة السر",CHALLENGE_EXPIRED:"الوقت خلص – جرّب تاني",INVALID_IMAGE:"الصورة مش مقبولة",NOT_FOUND:"مش موجود",BELOW_MIN_ORDER:"الطلب أقل من الحد الأدنى للتوصيل",INVALID_ORDER:"الطلب فيه مشكلة – حدّث السلة وجرّب تاني"};
 const isNet=e=>e&&(e.name==="AbortError"||e instanceof TypeError);
 const aErr=e=>{if(isNet(e))return"📴 مفيش إنترنت – جرّب تاني";const m=String(e&&e.message||"");return AERR[m]||"حصل خطأ: "+m};
 const errIs=(e,...k)=>k.some(x=>String(e&&e.message||"").includes(x));
@@ -2098,28 +2105,28 @@ function profOf(uid,d){if(!d)return null;if(d.role==="customer")return{type:"cus
 /* put a server user into the local lists (customers / staff) */
 function applyUser(uid,d){
   if(!STAFF_ROLES.includes(d.role)&&d.role!=="customer"){S.customers=S.customers.filter(c=>c.uid!==uid);S.users=S.users.filter(u=>u.uid!==uid);return null}
-  if(d.role==="customer"){const o={uid,phone:d.phone,name:d.name,addr:d.addr||[],pts:d.pts||0,since:d.since||Date.now(),email:d.email||"",google:!!d.google};
+  if(d.role==="customer"){const o={uid,phone:d.phone,name:d.name,addr:d.addr||[],geo:d.geo||[],pts:d.pts||0,since:d.since||Date.now(),email:d.email||"",google:!!d.google};
     const l=S.customers.find(c=>c.uid===uid||c.phone===o.phone);if(l&&l.dirty)return l;if(l)return Object.assign(l,o);S.customers.push(o);return o}
   const o={uid,u:d.u||"",name:d.name,role:d.role,phone:d.phone||""};
   S.customers=S.customers.filter(c=>c.uid!==uid);
   const l=S.users.find(x=>x.uid===uid);if(l)return Object.assign(l,o);S.users.push(o);return o}
 async function pushDirtyProd(){
   for(const c of S.customers.filter(x=>x.dirty&&x.uid)){
-    if(S.session&&S.session.uid===c.uid)await api("PATCH","/me",{name:c.name,addr:c.addr||[]});delete c.dirty}
+    if(S.session&&S.session.uid===c.uid)await api("PATCH","/me",{name:c.name,addr:c.addr||[],geo:c.geo||[]});delete c.dirty}
   for(const u of S.users.filter(x=>x.dirty&&x.uid)){
     try{await api("PATCH","/users/"+u.uid,{name:u.name,role:u.role})}catch(e){if(isNet(e))throw e}delete u.dirty}
 }
 /* ---------- ONLINE ORDERS ----------
    Customers create orders; staff see all orders and move them along.
    Loyalty points are added by the server when staff mark an order delivered. */
-const ordDoc=o=>({id:o.id,name:o.name,addr:o.addr||"",type:o.type,pay:o.pay,items:JSON.stringify(o.items),sub:o.sub,fee:o.fee||0,disc:o.disc||0,coupon:o.coupon||"",total:o.total,note:o.note||"",t:o.t,bonus:o.bonus||0,payRef:o.payRef||""});
+const ordDoc=o=>({id:o.id,name:o.name,addr:o.addr||"",geo:Array.isArray(o.geo)?o.geo:null,type:o.type,pay:o.pay,items:JSON.stringify(o.items),sub:o.sub,fee:o.fee||0,disc:o.disc||0,coupon:o.coupon||"",total:o.total,note:o.note||"",t:o.t,bonus:o.bonus||0,payRef:o.payRef||""});
 const ordFrom=d=>{let items=[];try{items=JSON.parse(d.items)}catch(e){}return Object.assign({},d,{items,coupon:d.coupon||null,ptsGiven:!!d.ptsGiven})};
 const ordPts=o=>Math.min(1100,Math.floor(o.total/10)+(o.bonus||0));
 async function pushOrdersProd(){
   let lost=0;
   for(const o of S.orders.filter(x=>x.pending||x.dirty||x.payPend||x.paidPend)){
     try{
-      if(o.pending){const j=await api("POST","/orders",ordDoc(o));if(j.u)o.u=j.u;delete o.pending;delete o.payPend}
+      if(o.pending){const j=await api("POST","/orders",ordDoc(o));if(j.u)o.u=j.u;if(j.adj){Object.assign(o,j.adj);toast("ℹ️ المحل راجع أسعار طلبك – الإجمالي: "+fmt(o.total),4000)}delete o.pending;delete o.payPend}
       if(o.payPend){await api("PATCH","/orders/"+encodeURIComponent(o.id),{payRef:o.payRef||""});delete o.payPend}
       if(o.paidPend){await api("PATCH","/orders/"+encodeURIComponent(o.id),{paid:!!o.paid});delete o.paidPend}
       if(o.dirty){
@@ -2305,7 +2312,7 @@ function signedIn(j,id,p){
   if(!prof){S.auth=null;save();return toast("الحساب ده مش مفعّل – كلّم إدارة الفرع")}
   setAuth(j);applyUser(d.uid,d);memPw=null;
   if(d.role==="customer"){S.loginMap=S.loginMap||{};S.loginMap[d.phone]=d.google&&!d.hasPw?"G":"P"}
-  startSession(prof,false,id,p)}
+  startSession(prof,false,id,p);setTimeout(pushStart,1500)}
 const normId=id=>String(id||"").trim().toLowerCase().replace(/\s/g,"");
 async function doLoginProd(id,p){
   id=normId(id);if(!id||!p)return toast("اكتب رقم الموبايل أو الإيميل وكلمة السر");
@@ -2318,6 +2325,7 @@ async function doLoginProd(id,p){
   }
   signedIn(j,id,p);
 }
+let regGeo=null;
 async function registerProd(){
   const v=id=>{const e=$("#"+id);return e?e.value.trim():""};
   const n=v("l_name"),ph=v("l_user").replace(/\s/g,""),ad=v("l_addr"),em=v("l_email"),p=$("#l_pass").value,p2=$("#l_pass2").value;
@@ -2327,7 +2335,7 @@ async function registerProd(){
   if(p.length<6)return toast("كلمة السر 6 حروف أو أرقام على الأقل");
   if(p!==p2)return toast("تأكيد كلمة السر مش زي كلمة السر");
   toast("⏳ جاري إنشاء الحساب…");
-  let j;try{j=await api("POST","/auth/register",{name:n,phone:ph,email:em.toLowerCase(),addr:ad,password:p})}catch(e){return toast(aErr(e))}
+  let j;try{j=await api("POST","/auth/register",{name:n,phone:ph,email:em.toLowerCase(),addr:ad,password:p,geo:regGeo})}catch(e){return toast(aErr(e))}
   loginMode="login";signedIn(j,ph,p);setTimeout(()=>toast("🎉 أهلاً بيك! هدية 50 نقطة"),1300);
   setTimeout(passkeyOffer,4000);
 }
@@ -2530,11 +2538,12 @@ function loginView(){
    <form id="lf" class="col" onsubmit="return false">
     ${reg?`<div><label class="lbl">الاسم</label><input id="l_name" placeholder="اسمك بالكامل"></div>`:""}
     <div><label class="lbl">${reg?"رقم الموبايل":PROD?"رقم الموبايل أو الإيميل":"رقم الموبايل أو اسم المستخدم"}</label><input id="l_user" class="ltr" style="text-align:right" inputmode="${reg?"tel":PROD?"email":"text"}" placeholder="${reg?"01xxxxxxxxx":PROD?"01xxxxxxxxx أو name@gmail.com":"01xxxxxxxxx / admin"}" autocomplete="off"></div>
-    ${reg&&PROD?`<div><label class="lbl">العنوان (للتوصيل)</label><input id="l_addr" placeholder="المنطقة – الشارع – رقم العمارة والدور"></div><div><label class="lbl">الإيميل (اختياري – تقدر تدخل بيه بدل الرقم)</label><input id="l_email" class="ltr" style="text-align:right" inputmode="email" placeholder="name@example.com" autocomplete="off"></div>`:""}
+    ${reg&&PROD?`<div><label class="lbl">العنوان (للتوصيل)</label><input id="l_addr" placeholder="المنطقة – الشارع – رقم العمارة والدور"><button type="button" class="link sm" data-a="reggeo" id="reggeo" style="margin-top:6px">${regGeo?`<span class="geo-ok">✓ موقعك متحدد على الخريطة</span> (تغيير)`:"📍 حدد موقعك على الخريطة (أدق للتوصيل)"}</button></div><div><label class="lbl">الإيميل (اختياري – تقدر تدخل بيه بدل الرقم)</label><input id="l_email" class="ltr" style="text-align:right" inputmode="email" placeholder="name@example.com" autocomplete="off"></div>`:""}
     <div><label class="lbl">كلمة السر</label><input id="l_pass" type="password" placeholder="${PROD?"6 حروف أو أرقام على الأقل":"••••"}"></div>
     ${reg&&PROD?`<div><label class="lbl">تأكيد كلمة السر</label><input id="l_pass2" type="password" placeholder="اكتبها تاني"></div>`:""}
     <button class="btn pri blk" data-a="${reg?"register":"login"}">${reg?"إنشاء الحساب":"دخول"}</button>
    </form>
+   ${!reg&&PROD?`<button class="link sm" data-a="forgot" style="display:block;margin:10px auto 0">نسيت كلمة السر؟</button>`:""}
    ${!reg&&canPasskey()?`<button class="btn blk" data-a="pklogin" style="margin-top:10px">🔐 الدخول بالبصمة</button>`:""}
    ${canGoogle()?`<div class="row" style="margin:14px 0 10px;gap:10px"><span class="sp" style="height:1px;background:var(--line)"></span><span class="xs muted">أو</span><span class="sp" style="height:1px;background:var(--line)"></span></div>
    <button class="btn blk" data-a="google" style="display:flex;align-items:center;justify-content:center;gap:10px;background:#fff;color:#1f1f1f;border:1px solid #dadce0;box-shadow:none"><svg width="20" height="20" viewBox="0 0 48 48"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg><b>المتابعة بحساب جوجل</b></button>`:""}
@@ -2589,10 +2598,10 @@ function custHome(){
    <div class="carousel" id="car"><div class="slides">
     <div class="banner"><h3>عروض الأسبوع 🔥</h3><p>خصومات لحد 20% على الزيت والفراخ والحلويات</p><button class="btn" data-a="go" data-v="cat" data-x="offers">تسوق العروض</button><div class="big">🛍️</div></div>
     <div class="banner b2"><h3>لف العجلة واكسب! 🎡</h3><p>خصم لحد 50 ج.م أو توصيل مجاني – لفّة كل يوم</p><button class="btn" data-a="wheel">لف دلوقتي</button><div class="big">🎁</div></div>
-    <div class="banner b3"><h3>توصيل في 45 دقيقة 🛵</h3><p>ومجاني للطلبات فوق 300 ج.م</p><button class="btn" data-a="tab" data-v="cats">ابدأ التسوق</button><div class="big">🛵</div></div>
+    <div class="banner b3"><h3>توصيل في 45 دقيقة 🛵</h3><p>${shipFee()?`ومجاني للطلبات فوق ${fmt(freeOver())}`:"والتوصيل مجاني"}</p><button class="btn" data-a="tab" data-v="cats">ابدأ التسوق</button><div class="big">🛵</div></div>
    </div><div class="dots"><i class="on"></i><i></i><i></i></div></div>
    ${S.coupon?`<div class="coupon" style="margin-top:10px"><span style="font-size:24px">🎟️</span><div class="sp sm"><b>عندك كوبون: ${esc(S.coupon.l)}</b><div class="xs muted">هيتطبق أوتوماتيك في السلة • صالح النهارده</div></div></div>`:""}
-   <div class="card row" style="margin-top:10px;padding:10px 14px"><span style="font-size:22px">🛵</span><div class="sp sm"><b>توصيل مجاني</b> للطلبات فوق 300 ج.م • التوصيل خلال 45 دقيقة</div></div>
+   <div class="card row" style="margin-top:10px;padding:10px 14px"><span style="font-size:22px">🛵</span><div class="sp sm">${shipFee()?`<b>توصيل مجاني</b> للطلبات فوق ${fmt(freeOver())}`:`<b>التوصيل مجاني</b>`} • التوصيل خلال 45 دقيقة</div></div>
    <div class="sec"><h2>الأقسام</h2><a data-a="tab" data-v="cats">الكل</a></div>
    <div class="cats anim">${(cCats().length>12?cCats().slice(0,11):cCats()).map(([k,n,e])=>`<button class="cat" data-a="go" data-v="cat" data-x="${k}" style="--c:var(--c-${k})"><span>${e}</span>${n}</button>`).join("")}${cCats().length>12?`<button class="cat" data-a="tab" data-v="cats" style="--c:var(--sunk)"><span>🗂️</span>كل الأقسام</button>`:""}</div>
    <div class="sec"><h2>عروض اليوم</h2><a data-a="go" data-v="cat" data-x="offers">عرض الكل</a></div>
@@ -2632,7 +2641,10 @@ function prodSheet(id){if(!isStaff()&&noSale(prod(id)))return;
 function addCart(id,q){const p=prod(id);if(noSale(p))return false;q=q||(p.kg?1:1);const l=S.cart.find(x=>x.id===id);const cur=l?l.q:0;if(cur+q>p.st){toast(`⚠️ المتاح من ${p.n}: ${qty(p,p.st)} بس`);return false}if(l)l.q=r2(l.q+q);else S.cart.push({id,q,pa:price(p)});vib();save();if(R.tab==="cart")render();else updCartBadges();toast(`✓ اتضاف للسلة: ${p.n}`)}
 function updCartBadges(){const n=cartCount();document.querySelectorAll('[data-a=tab][data-v=cart]').forEach(b=>{let d=b.querySelector(".dot");if(!n){if(d)d.remove();return}if(!d){d=document.createElement("i");d.className="dot";b.appendChild(d)}d.textContent=n})}
 function couponDisc(sub){const c=S.coupon;if(!c)return 0;if(c.t==="pct")return r2(Math.min(sub*c.v/100,100));if(c.t==="amt")return sub>=(c.min||150)?Math.min(c.v,sub):0;return 0}
-function cartTotals(delivery){const sub=cartSub();let fee=delivery&&sub<300?15:0;if(S.coupon&&S.coupon.t==="ship")fee=0;const disc=couponDisc(sub);return{sub,fee,disc,total:r2(Math.max(0,sub+fee-disc))}}
+/* delivery fee, free-delivery limit and minimum order come from the owner's Settings (the server checks them too) */
+const setNum=(k,d)=>{const v=(S.shopSet||{})[k];return v===undefined||v===null||v===""||isNaN(+v)?d:+v};
+const shipFee=()=>setNum("deliveryFee",15),freeOver=()=>setNum("freeOver",300),minOrder=()=>setNum("minOrder",0);
+function cartTotals(delivery){const sub=cartSub();let fee=delivery&&sub<freeOver()?shipFee():0;if(S.coupon&&S.coupon.t==="ship")fee=0;const disc=couponDisc(sub);return{sub,fee,disc,total:r2(Math.max(0,sub+fee-disc))}}
 function totalsHTML(t){const c=S.coupon;return `<div class="tot"><span>المجموع</span><b>${fmt(t.sub)}</b></div><div class="tot"><span>التوصيل</span><b>${t.fee?fmt(t.fee):"مجاني"+(c&&c.t==="ship"?" 🎡":"")}</b></div>${t.disc?`<div class="tot" style="color:var(--sale)"><span>🎡 خصم العجلة (${esc(c.l)})</span><b>- ${fmt(t.disc)}</b></div>`:""}${c&&c.t==="amt"&&!t.disc?`<div class="xs" style="color:var(--warn)">🎟️ كوبون ${esc(c.l)} بيتفعل للطلبات فوق ${c.min||150} ج.م</div>`:""}<div class="tot big"><span>الإجمالي</span><span>${fmt(t.total)}</span></div>`}
 function custCart(){
   if(!S.cart.length)return topbar("السلة")+`<main class="main"><div class="empty"><div>🛒</div><b>السلة فاضية</b><p>ابدأ التسوق وضيف منتجاتك</p><button class="btn pri" data-a="tab" data-v="home">تسوق دلوقتي</button></div></main>`;
@@ -2640,7 +2652,7 @@ function custCart(){
   return topbar(`السلة (${cartCount()})`,{right:`<button class="ib" data-a="clearcart">${ic("trash")}</button>`})+`<main class="main">
    ${cartChanged().length?`<div class="card sm" style="margin-bottom:10px;background:var(--warn-soft);border-color:transparent">⚠️ المحل غيّر سعر ${cartChanged().length===1?"منتج":cartChanged().length+" منتجات"} في سلتك من ساعة ما ضفتها. الإجمالي تحت محسوب بالسعر الجديد، وهتأكده قبل ما تبعت الطلب.</div>`:""}
    <div class="card list">${S.cart.map((l,i)=>{const p=prod(l.id);const chg=l.pa!=null&&r2(l.pa)!==r2(price(p));return `<div class="li"><span class="ico">${pic(p)}</span><div class="sp" style="min-width:0"><b class="sm">${esc(p.n)}</b><div class="xs muted">${fmt(price(p))} ${p.kg?"/ كجم":""}${chg?` <s>${fmt(l.pa)}</s> <span class="tag ${price(p)>l.pa?"t-red":"t-green"}">${price(p)>l.pa?"⬆️ السعر زاد":"⬇️ السعر نزل"}</span>`:""}</div><b style="color:var(--accent)">${fmt(price(p)*l.q)}</b></div><div class="step"><button data-a="cq" data-v="${i}" data-x="1">+</button><b class="sm">${qty(p,l.q)}</b><button data-a="cq" data-v="${i}" data-x="-1">−</button></div></div>`}).join("")}</div>
-   ${sub<300?`<div class="card sm" style="margin-top:10px;background:var(--gold-soft);border-color:transparent">🛵 ضيف بـ <b>${fmt(300-sub)}</b> كمان وخد التوصيل مجاناً</div>`:`<div class="card sm" style="margin-top:10px;background:var(--soft);border-color:transparent">🎉 طلبك له توصيل مجاني</div>`}
+   ${minOrder()&&sub<minOrder()?`<div class="card sm" style="margin-top:10px;background:var(--warn-soft);border-color:transparent">🧺 أقل طلب للتوصيل <b>${fmt(minOrder())}</b> – ضيف بـ <b>${fmt(minOrder()-sub)}</b> كمان</div>`:""}${!shipFee()?"":sub<freeOver()?`<div class="card sm" style="margin-top:10px;background:var(--gold-soft);border-color:transparent">🛵 ضيف بـ <b>${fmt(freeOver()-sub)}</b> كمان وخد التوصيل مجاناً</div>`:`<div class="card sm" style="margin-top:10px;background:var(--soft);border-color:transparent">🎉 طلبك له توصيل مجاني</div>`}
    ${S.coupon?`<div class="coupon" style="margin-top:10px"><span style="font-size:24px">🎟️</span><div class="sp sm"><b>كوبون العجلة: ${esc(S.coupon.l)}</b><div class="xs muted">اتطبق على طلبك</div></div></div>`:spunToday()?"":`<button class="coupon" style="margin-top:10px;width:100%;text-align:start" data-a="wheel"><span style="font-size:24px">🎡</span><div class="sp sm"><b>لف العجلة واكسب خصم على الطلب ده!</b></div><span class="link">لف ←</span></button>`}
    <div class="card" style="margin-top:10px">${totalsHTML(cartTotals(true))}</div>
    <button class="btn pri blk" style="margin-top:14px" data-a="checkout">إتمام الطلب ←</button></main>`;
@@ -2670,12 +2682,13 @@ function checkoutSheet(){
   upd();
   s.querySelector("#place").onclick=async()=>{
     if(type==="delivery"&&!c.addr.length){closeAll();go("profile");return toast("📍 ضيف عنوان التوصيل الأول")}
+    if(type==="delivery"&&minOrder()&&cartSub()<minOrder())return toast(`🧺 أقل طلب للتوصيل ${fmt(minOrder())}`);
     if(PROD){const b=s.querySelector("#place");b.disabled=true;try{await syncCatalog(true)}catch(e){}b.disabled=false}
     if(!(await confirmPrices(type==="delivery")))return;
     const short=S.cart.find(l=>l.q>prod(l.id).st);if(short){const p=prod(short.id);return toast(`⚠️ المتاح من ${p.n}: ${qty(p,p.st)} بس – عدّل السلة`)}
     const items=S.cart.map(l=>{const p=prod(l.id);return{id:p.id,n:p.n,e:p.e,q:l.q,p:price(p)}});
     const T=cartTotals(type==="delivery"),sub=T.sub,fee=T.fee;
-    const o={id:PROD?newOrderId():"BM-"+(++S.ordNo),t:Date.now(),phone:c.phone,name:c.name,addr:type==="delivery"?c.addr[addr]:"استلام من الفرع",type,pay,items,sub,fee,disc:T.disc,coupon:S.coupon?S.coupon.l:null,total:T.total,st:0,note:s.querySelector("#note").value};
+    const o={id:PROD?newOrderId():"BM-"+(++S.ordNo),t:Date.now(),phone:c.phone,name:c.name,addr:type==="delivery"?c.addr[addr]:"استلام من الفرع",geo:type==="delivery"&&c.geo&&c.geo[addr]?c.geo[addr]:null,type,pay,items,sub,fee,disc:T.disc,coupon:S.coupon?S.coupon.l:null,total:T.total,st:0,note:s.querySelector("#note").value};
     if(PROD){o.uid=c.uid;o.bonus=Math.min(100,S.pendingBonus||0);S.pendingBonus=0;o.pending=true}
     S.orders.push(o);S.cart=[];S.coupon=null;if(PROD)pushOrdersNow();else{c.pts+=Math.floor(o.total/10);markDirty(c)}closeAll();hist.length=0;R=o.pay==="instapay"?{tab:"order",x:o.id}:{tab:"orders"};render();
     confetti();const d=sheet(`<div class="empty" style="padding:20px 0"><div style="animation:pop .6s cubic-bezier(.2,.8,.3,1.5)">🎉</div><h2>تم استلام طلبك!</h2><p class="muted">رقم الطلب <b class="ltr">${o.id}</b><br>هنكلمك قريب لتأكيد الطلب.<br>🔒 الأسعار ثابتة على سعر النهارده حتى لو المحل غيرها قبل ما تدفع.<br>${PROD?`هتكسب <b>${ordPts(o)}</b> نقطة 🎁 أول ما الطلب يوصلك`:`كسبت <b>${Math.floor(o.total/10)}</b> نقطة 🎁`}</p><button class="btn pri blk" data-a="vieworder" data-v="${o.id}">تابع الطلب</button></div>`);
@@ -2700,6 +2713,74 @@ function ipBox(o){
    <label class="lbl">رقم العملية (من رسالة إنستاباي)</label><input id="ipref" class="ltr" value="${esc(o.payRef||"")}" placeholder="مثلاً 123456789">
    <button class="btn pri blk" data-a="payref" data-v="${o.id}">${o.payRef?"تعديل رقم العملية":"إرسال رقم العملية"}</button>
    <div class="xs muted">${o.payRef?"⏳ مستنيين المحل يأكد إن الفلوس وصلت":"الطلب بيتجهز بعد ما المحل يتأكد من التحويل"}</div></div>`}
+const delCard=()=>!PROD||!S.session||!["owner","manager"].includes(S.session.role)?"":`<div class="card col" style="margin-top:12px"><b>🛵 التوصيل</b><div class="xs muted">العملاء بيشوفوا الأرقام دي في السلة، والسيرفر بيحسب الطلب بيها.</div>
+  <div class="row"><div class="sp"><label class="lbl">رسوم التوصيل</label><input id="set_fee" inputmode="decimal" value="${shipFee()}"></div><div class="sp"><label class="lbl">مجاني فوق</label><input id="set_free" inputmode="decimal" value="${freeOver()}"></div><div class="sp"><label class="lbl">أقل طلب</label><input id="set_min" inputmode="decimal" value="${minOrder()}"></div></div>
+  <button class="btn pri" data-a="savedel">حفظ</button></div>`;
+/* ---- pick a location on a map (Leaflet bundled in lib/, map tiles come through our server from OpenStreetMap) ---- */
+const SHOP_GEO=[31.2483,29.9686];
+function loadLeaflet(){if(window.L)return Promise.resolve();if(loadLeaflet.p)return loadLeaflet.p;
+  return loadLeaflet.p=new Promise((ok,no)=>{const c=document.createElement("link");c.rel="stylesheet";c.href="lib/leaflet/leaflet.css";document.head.appendChild(c);
+    const sc=document.createElement("script");sc.src="lib/leaflet/leaflet.js";sc.onload=ok;sc.onerror=()=>{loadLeaflet.p=null;no()};document.head.appendChild(sc)})}
+const ordGeo=o=>Array.isArray(o.geo)?o.geo:typeof o.geo==="string"&&o.geo.includes(",")?o.geo.split(",").map(Number):null;
+const geoTxt=g=>g?`${(+g[0]).toFixed(5)}, ${(+g[1]).toFixed(5)}`:"";
+const mapsUrl=g=>`https://www.google.com/maps/search/?api=1&query=${g[0]},${g[1]}`;
+function pickGeo(start){return new Promise(async res=>{
+  let done=false;const fin=v=>{if(done)return;done=true;res(v)};
+  const s=sheet(`<h2>📍 حدد موقعك</h2><p class="sm muted" style="margin:-4px 0 8px">حرّك الخريطة لحد ما الدبوس ييجي على بيتك بالظبط.</p>
+   <div class="mapbox"><div id="gmap"></div><div class="mappin">📍</div><button class="btn sm maploc" id="gme">🎯 موقعي الحالي</button></div>
+   <div class="xs muted ltr" id="gtxt" style="text-align:center;margin:6px 0"></div>
+   <div class="row"><button class="btn blk" id="gno" style="flex:1">إلغاء</button><button class="btn pri blk" id="gok" style="flex:2">تأكيد الموقع</button></div>`,"mapsheet");
+  const obs=new MutationObserver(()=>{if(!document.body.contains(s)){obs.disconnect();fin(null)}});obs.observe($("#ovs"),{childList:true});
+  try{await loadLeaflet()}catch(e){toast("الخريطة مش راضية تفتح – اتأكد من النت");closeSheet();return fin(null)}
+  const map=L.map(s.querySelector("#gmap"),{zoomControl:false,attributionControl:true}).setView(start||SHOP_GEO,start?17:14);map.attributionControl.setPrefix("Leaflet");
+  L.tileLayer(API+"/tile/{z}/{x}/{y}.png",{maxZoom:19,attribution:"© OpenStreetMap"}).addTo(map);
+  const upd=()=>{const c=map.getCenter();s.querySelector("#gtxt").textContent=geoTxt([c.lat,c.lng])};map.on("move",upd);upd();
+  setTimeout(()=>map.invalidateSize(),250);
+  const me_=()=>{if(!navigator.geolocation)return toast("الجهاز مش بيدي الموقع");toast("⏳ بنجيب موقعك…");
+    navigator.geolocation.getCurrentPosition(p=>{map.setView([p.coords.latitude,p.coords.longitude],18)},e=>toast(e.code===1?"لازم تسمح للتطبيق بالموقع":"مقدرناش نجيب موقعك – حرّك الخريطة بإيدك"),{enableHighAccuracy:true,timeout:12000,maximumAge:60000})};
+  s.querySelector("#gme").onclick=me_;if(!start)me_();
+  s.querySelector("#gno").onclick=()=>{closeSheet();fin(null)};
+  s.querySelector("#gok").onclick=()=>{const c=map.getCenter();closeSheet();fin([Math.round(c.lat*1e5)/1e5,Math.round(c.lng*1e5)/1e5])};
+})}
+/* add / edit a saved address (text + optional map point) */
+function addrSheet(i){const c=me();if(!c)return;let g=i>=0?(c.geo||[])[i]||null:null;
+  const s=sheet(`<h2>${i>=0?"تعديل العنوان":"عنوان جديد"}</h2><div class="col"><input id="na" value="${i>=0?esc(c.addr[i]):""}" placeholder="المنطقة – الشارع – رقم العمارة – الدور">
+   <button class="btn blk" id="nageo"></button>
+   <button class="btn pri blk" id="naok">حفظ</button>${i>=0?`<button class="link sm" id="nadel" style="color:var(--sale);margin:auto">🗑️ امسح العنوان ده</button>`:""}</div>`);
+  const gb=s.querySelector("#nageo"),lbl=()=>gb.innerHTML=g?`<span class="geo-ok">✓ الموقع متحدد</span> – غيّره على الخريطة`:"📍 حدد الموقع على الخريطة";lbl();
+  gb.onclick=async()=>{const x=await pickGeo(g);if(x){g=x;lbl()}};
+  const put=()=>{c.geo=(c.geo||[]).slice(0,c.addr.length);while(c.geo.length<c.addr.length)c.geo.push(null)};
+  s.querySelector("#naok").onclick=()=>{const v=s.querySelector("#na").value.trim();if(!v)return toast("اكتب العنوان");put();if(i>=0){c.addr[i]=v;c.geo[i]=g}else{c.addr.push(v);c.geo.push(g)}markDirty(c);closeSheet();render();toast("✓ اتحفظ")};
+  const d=s.querySelector("#nadel");if(d)d.onclick=()=>{put();c.addr.splice(i,1);c.geo.splice(i,1);markDirty(c);closeSheet();render()};
+}
+/* ---- forgot password: the shop sends a code (WhatsApp / call), the customer types it with a new password ---- */
+function forgotSheet(){
+  const pre=($("#l_user")||{}).value||"";
+  const s=sheet(`<h2>🔑 نسيت كلمة السر</h2><p class="sm muted">اكتب رقم موبايلك أو الإيميل، والمحل هيبعتلك كود على واتساب (أو يكلمك). لو حسابك متربط بجوجل، ادخل بزرار جوجل على طول.</p>
+   <div class="col" id="fg1"><div><label class="lbl">رقم الموبايل أو الإيميل</label><input id="fg_id" class="ltr" style="text-align:right" inputmode="email" value="${esc(pre)}" placeholder="01xxxxxxxxx"></div>
+    <button class="btn pri blk" id="fg_send">ابعت طلب الكود</button><button class="link sm" id="fg_have" style="margin:auto">معايا كود بالفعل</button></div>
+   <div class="col" id="fg2" style="display:none"><div class="card sm" style="background:var(--soft);border-color:transparent">✅ طلبك وصل للمحل. أول ما يبعتلك الكود اكتبه هنا (الكود شغال 24 ساعة).</div>
+    <div><label class="lbl">الكود (6 أرقام)</label><input id="fg_code" class="ltr" inputmode="numeric" maxlength="6" placeholder="••••••" style="text-align:center;font-size:22px;letter-spacing:6px"></div>
+    <div><label class="lbl">كلمة السر الجديدة</label><input id="fg_pw" type="password" placeholder="6 حروف أو أرقام على الأقل"></div>
+    <div><label class="lbl">تأكيد كلمة السر</label><input id="fg_pw2" type="password"></div>
+    <button class="btn pri blk" id="fg_ok">غيّر كلمة السر وادخل</button></div>`);
+  const step2=()=>{s.querySelector("#fg1").style.display="none";s.querySelector("#fg2").style.display="";setTimeout(()=>s.querySelector("#fg_code").focus(),50)};
+  const idv=()=>normId(s.querySelector("#fg_id").value);
+  s.querySelector("#fg_have").onclick=()=>{if(!idv())return toast("اكتب رقم الموبايل أو الإيميل الأول");step2()};
+  s.querySelector("#fg_send").onclick=async e=>{const id=idv();if(!id)return toast("اكتب رقم الموبايل أو الإيميل");e.target.disabled=true;
+    try{await api("POST","/auth/forgot",{id});step2()}catch(x){toast(aErr(x))}e.target.disabled=false};
+  s.querySelector("#fg_ok").onclick=async e=>{const code=s.querySelector("#fg_code").value.trim(),pw=s.querySelector("#fg_pw").value,pw2=s.querySelector("#fg_pw2").value;
+    if(!/^\d{6}$/.test(code))return toast("الكود 6 أرقام");if(pw.length<6)return toast("كلمة السر 6 حروف أو أرقام على الأقل");if(pw!==pw2)return toast("كلمتين السر مش زي بعض");
+    e.target.disabled=true;try{const j=await api("POST","/auth/reset",{id:idv(),code,password:pw});closeAll();signedIn(j);setTimeout(()=>toast("✓ اتغيرت كلمة السر"),1200)}catch(x){toast(aErr(x))}e.target.disabled=false};
+}
+/* staff side: customers waiting for a reset code */
+const resetsCard=()=>!PROD||!S.session||!["owner","manager"].includes(S.session.role)?"":`<div class="card col" style="margin-top:12px" id="resetsCard"><b>🔑 نسيت كلمة السر</b>${(S.resets||[]).length?S.resets.map(r=>{const ph=String(r.phone||"").replace(/^0/,"20");const msg=encodeURIComponent(`B&M سوبر ماركت: كود تغيير كلمة السر بتاعك هو ${r.code}`);
+  return `<div class="row" style="flex-wrap:wrap;gap:8px;border-top:1px solid var(--line);padding-top:8px"><div class="sp" style="min-width:140px"><b class="sm">${esc(r.name)}</b><div class="xs muted ltr" style="text-align:right">${esc(r.phone)} • الكود <b>${esc(r.code)}</b></div></div>
+   <a class="btn sm" style="background:#25d366;color:#fff" href="https://wa.me/${ph}?text=${msg}">واتساب</a><a class="btn sm" href="tel:${esc(r.phone)}">اتصال</a><button class="btn sm" data-a="resetdone" data-v="${esc(r.uid)}">✓</button></div>`}).join(""):`<div class="xs muted">مفيش طلبات دلوقتي. لما عميل يدوس «نسيت كلمة السر» هيظهر هنا ويجيلك إشعار، وتبعتله الكود على واتساب بعد ما تتأكد إنه صاحب الحساب.</div>`}</div>`;
+async function loadResets(){if(Date.now()-(loadResets.t||0)<15000)return;loadResets.t=Date.now();if(!PROD||!S.session||!["owner","manager"].includes(S.session.role))return;try{const j=await api("GET","/resets");const n=JSON.stringify(j.resets);if(n!==JSON.stringify(S.resets||[])){S.resets=j.resets;if(R.tab==="settings")render()}}catch(e){}}
+/* owner: daily backup status (the server saves every table each night at about 5 AM Cairo time) */
+const backupCard=()=>!PROD||!S.session||S.session.role!=="owner"?"":`<div class="card row" style="margin-top:12px"><span style="font-size:26px">💾</span><div class="sp"><b>نسخة احتياطية يومية</b><div class="xs muted">${S.bk&&S.bk.last?`آخر نسخة: ${dt(S.bk.last.t)} ${tm(S.bk.last.t)} • محفوظ ${S.bk.days.length} يوم`:"السيرفر بيحفظ نسخة من كل البيانات كل يوم الفجر، وبيحتفظ بآخر 30 يوم."}</div></div><button class="btn sm" data-a="bknow">نسخة دلوقتي</button></div>`;
+async function loadBackup(){if(!PROD||!S.session||S.session.role!=="owner"||Date.now()-(loadBackup.t||0)<6e4)return;loadBackup.t=Date.now();try{S.bk=await api("GET","/backup");if(R.tab==="settings")render()}catch(e){}}
 const festCard=()=>!PROD||!S.session||!["owner","manager"].includes(S.session.role)?"":`<div class="card row" style="margin-top:12px"><span style="font-size:26px">🎄</span><div class="sp"><b>شكل الأعياد (الكريسماس ورأس السنة)</b><div class="xs muted">لون أحمر وزينة وتلج على كل الشاشات لكل العملاء. اقفله بعد الموسم.</div></div><button class="btn sm ${(S.shopSet||{}).fest==="1"?"":"pri"}" data-a="festtog">${(S.shopSet||{}).fest==="1"?"إيقاف":"تشغيل"}</button></div>`;
 const payCard=()=>!PROD||!S.session||!["owner","manager"].includes(S.session.role)?"":`<div class="card col" style="margin-top:12px"><b>📲 الدفع بإنستاباي</b><div class="xs muted">لو كتبت عنوان إنستاباي، العملاء هيلاقوا "تحويل إنستاباي" في طرق الدفع.</div>
   <label class="lbl">عنوان إنستاباي (IPA)</label><input id="set_ip" class="ltr" value="${esc((S.shopSet||{}).instapay||"")}" placeholder="bmmarket@instapay">
@@ -2710,7 +2791,7 @@ function custOrder(){
   const steps=o.type==="pickup"?["تم استلام الطلب","جاري التجهيز","جاهز للاستلام","تم الاستلام"]:["تم استلام الطلب","جاري التجهيز","في الطريق إليك","تم التسليم"];
   return topbar(`طلب ${o.id}`)+`<main class="main"><div class="card">${o.st<0?`<div class="empty" style="padding:10px"><div>❌</div><b>الطلب ده اتلغى</b></div>`:`<div class="track">${steps.map((s,i)=>`<div class="s ${i<o.st||o.st===3?"done":i===o.st?"cur":""}"><span class="c">${i<o.st||o.st===3?"✓":i+1}</span><div><b>${s}</b>${i===o.st&&o.st<3?`<div class="xs muted">الحالة الحالية</div>`:""}</div></div>`).join("")}</div>`}
    ${o.st===2&&o.type==="delivery"?`<div class="card row" style="background:var(--info-soft);border-color:transparent"><span style="font-size:26px">🛵</span><div class="sp sm"><b>المندوب: إسلام محمود</b><div class="ltr" style="text-align:right">0101 234 5678</div></div><a class="btn sm pri" href="tel:01012345678">اتصال</a></div>`:""}</div>
-   <div class="card" style="margin-top:10px"><div class="sm muted b">${o.type==="delivery"?"📍 "+esc(o.addr):"🏪 استلام من فرع B&M"}</div><div class="sm muted">${payTxt(o)} • ${dt(o.t)} ${tm(o.t)}</div></div>${ipBox(o)}
+   <div class="card" style="margin-top:10px"><div class="sm muted b">${o.type==="delivery"?"📍 "+esc(o.addr):"🏪 استلام من فرع B&M"}</div>${o.type==="delivery"&&ordGeo(o)?`<a class="btn sm" style="margin-top:6px" href="${mapsUrl(ordGeo(o))}">🗺️ افتح الموقع على الخريطة</a>`:""}<div class="sm muted">${payTxt(o)} • ${dt(o.t)} ${tm(o.t)}</div></div>${ipBox(o)}
    <div class="card list" style="margin-top:10px">${o.items.map(i=>`<div class="li"><span class="ico">${pic(prod(i.id))||i.e}</span><div class="sp sm"><b>${esc(i.n)}</b><div class="muted xs">${qty(prod(i.id),i.q)} × ${fmt(i.p)}</div></div><b class="sm">${fmt(i.p*i.q)}</b></div>`).join("")}
    <div style="padding-top:8px"><div class="tot sm"><span>المجموع</span><b>${fmt(o.sub)}</b></div><div class="tot sm"><span>التوصيل</span><b>${o.fee?fmt(o.fee):"مجاني"}</b></div>${o.disc?`<div class="tot sm" style="color:var(--sale)"><span>🎡 خصم العجلة</span><b>- ${fmt(o.disc)}</b></div>`:""}<div class="tot big"><span>الإجمالي</span><span>${fmt(o.total)}</span></div></div></div>
    ${o.st===0?`<button class="btn red blk" style="margin-top:12px" data-a="custcancel" data-v="${o.id}">إلغاء الطلب</button>`:""}
@@ -2723,7 +2804,7 @@ function custProfile(){
   return topbar("حسابي")+`<main class="main"><div class="card row"><span class="av">${esc(c.name[0])}</span><div class="sp"><b>${esc(c.name)}</b><div class="sm muted ltr" style="text-align:right">${c.phone}</div></div></div>
    <div class="grid2" style="margin-top:10px"><div class="kpi"><div class="l">نقاط الولاء 🎁</div><div class="v num">${c.pts}</div><div class="d muted">= ${fmt(c.pts/10)} خصم</div></div><div class="kpi"><div class="l">طلباتي</div><div class="v num">${n}</div></div></div>
    <div class="sec"><h2>عناويني</h2><a data-a="addaddr">+ إضافة</a></div>
-   <div class="card list">${c.addr.map(a=>`<div class="li sm">📍 ${esc(a)}</div>`).join("")}</div>
+   <div class="card list">${c.addr.length?c.addr.map((a,i)=>{const g=(c.geo||[])[i];return `<div class="li sm"><span>📍</span><div class="sp" style="min-width:0"><div>${esc(a)}</div><div class="xs ${g?"geo-ok":"muted"}">${g?"✓ متحدد على الخريطة":"من غير موقع على الخريطة"}</div></div><button class="btn sm" data-a="editaddr" data-v="${i}">تعديل</button></div>`}).join(""):`<div class="li sm muted">مفيش عناوين لسه</div>`}</div>
    ${themeCard()}${pkCard()}
     ${verCard()}<button class="btn red blk" style="margin-top:14px" data-a="logout">تسجيل الخروج</button>
    <div class="card list menu" style="margin-top:14px"><a class="li sm" href="${PRIVACY_URL}"><span class="ico">🔒</span><b class="sp">سياسة الخصوصية</b><span>←</span></a><button class="li sm" data-a="delacct" style="color:var(--sale)"><span class="ico">🗑️</span><b class="sp">حذف حسابي نهائياً</b><span>←</span></button></div>
@@ -2934,7 +3015,7 @@ function aOrders(){
   return aTop("الطلبات الأونلاين")+`<main class="main"><div class="chips" style="margin-bottom:12px">${[["active","النشطة"],["0","الجديدة"],["done","المكتملة"],["all","الكل"]].map(([k,n])=>`<button class="chip ${oFilter===k?"on":""}" data-a="ofilter" data-v="${k}">${n} (${c(k)})</button>`).join("")}</div>
   <div class="col">${list.map(o=>`<div class="card"><div class="row"><b class="ltr">${o.id}</b>${stTag(o.st)}<span class="sp"></span><span class="xs muted">${ago(o.t)}</span></div>
    <div class="row sm" style="margin-top:6px"><b>${esc(o.name)}</b><span class="muted ltr">${o.phone}</span></div>
-   <div class="xs muted">${o.type==="delivery"?"🛵 "+esc(o.addr):"🏪 استلام من الفرع"} • ${payTxt(o)}</div>${o.pay==="instapay"?`<div class="xs" style="margin-top:4px">${o.paid?`<span class="tag t-green">✅ الدفع اتأكد</span>`:o.payRef?`<span class="tag t-gold">📲 رقم العملية: <span class="ltr">${esc(o.payRef)}</span></span> <button class="btn sm" data-a="opaid" data-v="${o.id}">✓ الفلوس وصلت</button>`:`<span class="tag t-red">📲 العميل لسه مبعتش رقم التحويل</span>`}</div>`:""}
+   <div class="xs muted">${o.type==="delivery"?"🛵 "+esc(o.addr):"🏪 استلام من الفرع"} • ${payTxt(o)}${o.type==="delivery"&&ordGeo(o)?` • <a href="${mapsUrl(ordGeo(o))}" style="color:var(--accent);font-weight:700">🗺️ الخريطة</a>`:""}</div>${o.pay==="instapay"?`<div class="xs" style="margin-top:4px">${o.paid?`<span class="tag t-green">✅ الدفع اتأكد</span>`:o.payRef?`<span class="tag t-gold">📲 رقم العملية: <span class="ltr">${esc(o.payRef)}</span></span> <button class="btn sm" data-a="opaid" data-v="${o.id}">✓ الفلوس وصلت</button>`:`<span class="tag t-red">📲 العميل لسه مبعتش رقم التحويل</span>`}</div>`:""}
    <div class="sm" style="margin:6px 0">${o.items.map(i=>`${i.e} ${esc(i.n)} ×${qty(prod(i.id),i.q)}`).join("، ")}</div>
    ${o.st>=0&&o.st<3&&ordBad(o).length?`<div class="xs" style="color:var(--sale);font-weight:700;margin-bottom:6px">⚠️ سعر مش مطابق لسعر المحل وقت الطلب: ${ordBad(o).map(i=>`${esc(i.n)} اتطلب بـ ${fmt(i.p)} وكان بـ ${fmt(priceAt(prod(i.id),o.u||o.t))}`).join("، ")}. راجع العميل قبل ما تقبل.</div>`:""}
    ${o.note?`<div class="xs" style="color:var(--warn)">📝 ${esc(o.note)}</div>`:""}
@@ -3080,7 +3161,7 @@ function aShift(){
    `<div class="card"><div class="empty" style="padding:10px"><div>💰</div><b>الوردية مقفولة</b></div><label class="lbl">الرصيد الافتتاحي (فكة)</label><input id="float" type="number" value="500"><button class="btn pri blk" style="margin-top:10px" data-a="openshift">فتح وردية جديدة</button></div>`}</main>`;
 }
 function aSettings(){
-  return aTop("الإعدادات")+`<main class="main">${dbCard()}${catCard()}${festCard()}${payCard()}<div class="card col" style="margin-top:12px"><b>بيانات المتجر</b><div><label class="lbl">اسم المتجر</label><input value="B&M سوبر ماركت"></div><div><label class="lbl">التليفون</label><input value="0223456789" class="ltr"></div><div><label class="lbl">رسوم التوصيل / حد التوصيل المجاني</label><div class="row"><input value="15"><input value="300"></div></div></div>
+  return aTop("الإعدادات")+`<main class="main">${dbCard()}${catCard()}${resetsCard()}${delCard()}${backupCard()}${festCard()}${payCard()}<div class="card col" style="margin-top:12px"><b>بيانات المتجر</b><div><label class="lbl">اسم المتجر</label><input value="B&M سوبر ماركت"></div><div><label class="lbl">التليفون</label><input value="0223456789" class="ltr"></div></div>
   <div class="card col" style="margin-top:12px"><b>🖨️ طابعة الفواتير</b><div class="seg"><button class="${S.printer==="58"?"on":""}" data-a="printer" data-v="58">58 مم</button><button class="${S.printer==="80"?"on":""}" data-a="printer" data-v="80">80 مم</button></div><button class="btn" data-a="print">طباعة صفحة تجربة</button></div>
   ${themeCard()}
   <div class="card col" style="margin-top:12px"><b>بيانات العرض</b><p class="sm muted" style="margin:0">رجّع كل البيانات التجريبية زي ما كانت أول مرة.</p><button class="btn red" data-a="reset">إعادة ضبط بيانات العرض</button></div></main>`;
@@ -3189,7 +3270,7 @@ const A={
   guest:()=>{guest=true;R={tab:"home"};S.session=null;render()},
   tologin:()=>{guest=false;S.session=null;R={tab:"login"};loginMode="login";render()},
   delacct:()=>delAcctSheet(),
-  logout:()=>{guest=false;S.session=null;S.auth=null;memPw=null;save();R={tab:"login"};hist.length=0;closeAll();render()},
+  logout:()=>{if(PROD&&S.pushTok&&S.auth&&S.auth.token)api("POST","/me/push",{token:S.pushTok,off:true}).catch(()=>{});guest=false;S.session=null;S.auth=null;memPw=null;save();R={tab:"login"};hist.length=0;closeAll();render()},
   theme:v=>{S.theme=v;render()},
   prod:v=>prodSheet(+v),
   addcart:(v,b)=>{const p=prod(+v);if(p.kg)return prodSheet(p.id);const r=b.getBoundingClientRect();if(addCart(p.id,1)!==false)flyToCart(p.e,r)},
@@ -3200,7 +3281,9 @@ const A={
   custcancel:v=>{const o=S.orders.find(x=>x.id===v);if(o.st!==0)return toast("الطلب بدأ تجهيزه ومينفعش يتلغي");o.st=-1;if(PROD){o.dirty=true;pushOrdersNow()}render();toast("تم إلغاء الطلب")},
   reorder:v=>{const o=S.orders.find(x=>x.id===v);o.items.filter(i=>!noSale(prod(i.id))).forEach(i=>{const l=S.cart.find(x=>x.id===i.id);if(l)l.q+=i.q;else S.cart.push({id:i.id,q:i.q,pa:price(prod(i.id))})});tabTo("cart");toast("✓ المنتجات اتضافت للسلة")},
   qs:v=>{$("#q").value=v;searchResults(v)},
-  addaddr:()=>{const s=sheet(`<h2>عنوان جديد</h2><input id="na" placeholder="المنطقة – الشارع – رقم العمارة – الدور"><button class="btn pri blk" style="margin-top:12px" id="naok">حفظ</button>`);s.querySelector("#naok").onclick=()=>{const v=s.querySelector("#na").value.trim();if(!v)return;me().addr.push(v);markDirty(me());closeSheet();render()}},
+  addaddr:()=>addrSheet(-1),
+  editaddr:v=>addrSheet(+v),
+  reggeo:async()=>{const g=await pickGeo(regGeo);if(g){regGeo=g;const b=$("#reggeo");if(b)b.innerHTML=`<span class="geo-ok">✓ موقعك متحدد على الخريطة</span> (تغيير)`}},
   /* admin */
   aorder:()=>{if(!can("orders"))return toast("🔒 مش مسموح لصلاحيتك");tabTo("orders")},
   pcat:v=>{posCat=v;posQ="";$("#tiles").innerHTML=posTiles();document.querySelectorAll("[data-a=pcat]").forEach(b=>b.classList.toggle("on",b.dataset.v===v))},
@@ -3237,6 +3320,10 @@ const A={
   payref:v=>{const o=S.orders.find(x=>x.id===v),r=($("#ipref").value||"").trim();if(!o)return;if(r.length<4)return toast("اكتب رقم العملية");o.payRef=r;if(!o.pending)o.payPend=true;save();pushOrdersNow();toast("✓ اتبعت – المحل هيأكد قريب")},
   opaid:v=>{if(!can("orders"))return toast("🔒 مش مسموح لصلاحيتك");const o=S.orders.find(x=>x.id===v);if(!o)return;o.paid=true;o.paidPend=true;save();pushOrdersNow();toast("✓ الدفع اتأكد")},
   festtog:async()=>{const v=(S.shopSet||{}).fest==="1"?"0":"1";try{await api("PUT","/settings",{fest:v});S.shopSet=Object.assign({},S.shopSet,{fest:v});save();festApply();render();toast(v==="1"?"🎄 شكل الأعياد اشتغل":"✓ رجع الشكل العادي")}catch(e){toast(aErr(e))}},
+  forgot:()=>forgotSheet(),
+  bknow:async(v,b)=>{b.disabled=true;toast("⏳ بنعمل نسخة…");try{const j=await api("POST","/backup",undefined,60000);loadBackup.t=0;await loadBackup();toast(j.ok?"✓ اتعملت نسخة احتياطية":"حصل خطأ")}catch(e){toast(aErr(e))}b.disabled=false},
+  resetdone:async v=>{try{await api("DELETE","/resets/"+encodeURIComponent(v));S.resets=(S.resets||[]).filter(r=>r.uid!==v);render()}catch(e){toast(aErr(e))}},
+  savedel:async()=>{const v=id=>{const x=+$(id).value.replace(",",".");return isNaN(x)||x<0?null:Math.round(x*100)/100};const b={deliveryFee:v("#set_fee"),freeOver:v("#set_free"),minOrder:v("#set_min")};if(Object.values(b).some(x=>x==null))return toast("اكتب أرقام صح");try{await api("PUT","/settings",b);S.shopSet=Object.assign({},S.shopSet,b);save();toast("✓ اتحفظ");render()}catch(e){toast(aErr(e))}},
   savepay:async()=>{try{const ip=$("#set_ip").value.trim(),n=$("#set_ipn").value.trim();await api("PUT","/settings",{instapay:ip,instapayName:n});S.shopSet=Object.assign({},S.shopSet,{instapay:ip,instapayName:n});save();toast("✓ اتحفظ")}catch(e){toast(aErr(e))}},
   chkupd:()=>checkUpdate(true),
   delstaff:v=>delStaff(v),
@@ -3267,11 +3354,20 @@ document.addEventListener("keydown",e=>{
 /* inner click on product card's add button must not open sheet */
 document.addEventListener("click",e=>{},true);
 const _render=render;
-render=function(){_render();startCarousel();if(R.tab==="search")setTimeout(()=>{const q=$("#q");if(q){searchResults(q.value);q.focus()}},0)};
+render=function(){_render();if(R.tab==="settings"){loadResets();loadBackup()}startCarousel();if(R.tab==="search")setTimeout(()=>{const q=$("#q");if(q){searchResults(q.value);q.focus()}},0)};
 render();
 syncAccounts();
 if(PROD&&!S.session){checkOwner();setTimeout(restoreLogin,800)}
 setTimeout(()=>checkUpdate(false),4000);
+/* ---- push notifications (Android app) ---- */
+function pushStart(){if(PROD&&S.session&&NAT().pushInit)try{NAT().pushInit()}catch(e){}}
+window.bmPushToken=async t=>{S.pushTok=t;save();if(!S.auth||!S.auth.token)return;try{await api("POST","/me/push",{token:t})}catch(e){}};
+window.bmPushMsg=()=>{if(PROD&&S.session)syncAccounts()};
+window.bmOpen=v=>{if(!S.session)return false;const[go_,id]=String(v).split("|");closeAll();
+  if(go_==="order"&&id){if(isStaff())tabTo("orders");else{hist.length=0;R={tab:"order",x:id,root:"orders"};render()}}
+  else if(go_==="resets"&&isStaff())tabTo("settings");
+  syncAccounts();return true};
+pushStart();try{NAT().ready&&NAT().ready()}catch(e){}
 setInterval(()=>{if(PROD&&S.session&&!document.hidden&&navigator.onLine!==false)syncAccounts()},30000); /* new orders / status updates */
 if(PROD&&!S.session)syncCatalog(true);
 setInterval(()=>{if(PROD&&!S.session&&!document.hidden)syncCatalog().then(c=>{if(c&&!$("#ovs").children.length)render()})},12e4); /* prices for guests */

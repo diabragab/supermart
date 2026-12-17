@@ -60,4 +60,6 @@ dependencies {
     implementation 'com.google.android.libraries.identity.googleid:googleid:1.1.1'
     // FileProvider: hands the camera app a file to save the product photo into
     implementation 'androidx.core:core:1.13.1'
+    // order notifications (Firebase Cloud Messaging; the Cloudflare Worker sends them)
+    implementation 'com.google.firebase:firebase-messaging:24.1.0'
 }

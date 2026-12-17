@@ -50,12 +50,63 @@ import java.util.concurrent.Executor;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.webkit.GeolocationPermissions;
+import android.content.pm.PackageManager;
+import java.util.Map;
+import com.google.firebase.messaging.FirebaseMessaging;
 
 public class MainActivity extends Activity {
     private WebView web;
     private static final int REQ_FILE = 7101;
     private ValueCallback<Uri[]> fileCb;
     private Uri camUri;
+    private static final int REQ_LOC = 7102, REQ_NOTIF = 7103;
+    private GeolocationPermissions.Callback geoCb;
+    private String geoOrigin;
+    private static MainActivity live;
+    private String pendingOpen;   // "go|id" from a tapped notification, sent to the page once it has loaded
+
+    /* ---- push notifications (PushService calls these) ---- */
+    static void onPushToken(String t) {
+        MainActivity a = live;
+        if (a != null) a.web.post(() -> a.web.evaluateJavascript("window.bmPushToken&&window.bmPushToken(" + JSONObject.quote(t) + ")", null));
+    }
+    static void onPushMessage(Map<String, String> d) {
+        MainActivity a = live;
+        if (a != null) a.web.post(() -> a.web.evaluateJavascript("window.bmPushMsg&&window.bmPushMsg(" + JSONObject.quote(new JSONObject(d).toString()) + ")", null));
+    }
+    private void readOpen(Intent i) {
+        if (i != null && i.getStringExtra("go") != null) {
+            pendingOpen = i.getStringExtra("go") + "|" + (i.getStringExtra("id") == null ? "" : i.getStringExtra("id"));
+            sendOpen();
+        }
+    }
+    private void sendOpen() {
+        if (pendingOpen == null || web == null) return;
+        String js = "window.bmOpen?(window.bmOpen(" + JSONObject.quote(pendingOpen) + "),true):false";
+        web.post(() -> web.evaluateJavascript(js, v -> { if ("true".equals(v)) pendingOpen = null; }));
+    }
+    @Override
+    protected void onNewIntent(Intent i) { super.onNewIntent(i); setIntent(i); readOpen(i); }
+    @Override
+    protected void onResume() { super.onResume(); live = this; }
+    @Override
+    protected void onDestroy() { if (live == this) live = null; super.onDestroy(); }
+    private void getPushToken() {
+        try {
+            FirebaseMessaging.getInstance().getToken().addOnCompleteListener(t -> {
+                if (t.isSuccessful() && t.getResult() != null) onPushToken(t.getResult());
+            });
+        } catch (Exception ignored) {}
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int code, String[] perms, int[] res) {
+        super.onRequestPermissionsResult(code, perms, res);
+        boolean ok = res.length > 0 && res[0] == PackageManager.PERMISSION_GRANTED;
+        if (code == REQ_LOC && geoCb != null) { geoCb.invoke(geoOrigin, ok, false); geoCb = null; }
+        if (code == REQ_NOTIF) getPushToken();
+    }
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -77,6 +128,7 @@ public class MainActivity extends Activity {
         s.setAllowFileAccess(true);
         s.setMediaPlaybackRequiresUserGesture(false);
         s.setTextZoom(100);
+        s.setGeolocationEnabled(true);
         web.setOverScrollMode(WebView.OVER_SCROLL_NEVER);
         web.setWebViewClient(new WebViewClient() {
             @Override
@@ -92,6 +144,14 @@ public class MainActivity extends Activity {
         });
         // <input type="file">: product photos from the gallery, or from the camera when the input has capture
         web.setWebChromeClient(new WebChromeClient() {
+            // map: "use my location" asks Android for the location permission first
+            @Override
+            public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback cb) {
+                if (android.os.Build.VERSION.SDK_INT >= 23 && checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+                    geoCb = cb; geoOrigin = origin;
+                    requestPermissions(new String[]{android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION}, REQ_LOC);
+                } else cb.invoke(origin, true, false);
+            }
             @Override
             public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams p) {
                 if (fileCb != null) fileCb.onReceiveValue(null);
@@ -150,6 +210,8 @@ public class MainActivity extends Activity {
         setContentView(root);
         if (savedInstanceState != null) web.restoreState(savedInstanceState);
         else web.loadUrl("file:///android_asset/www/index.html");
+        live = this;
+        readOpen(getIntent());
     }
 
     @Override
@@ -209,6 +271,18 @@ public class MainActivity extends Activity {
         public void restoreGet(String optionsJson) { runOnUiThread(() -> getRestoreKey(optionsJson)); }
         @JavascriptInterface
         public void restoreClear() { runOnUiThread(MainActivity.this::clearRestoreKey); }
+        /** after sign-in: asks for the notification permission (Android 13+) and sends the push token to window.bmPushToken */
+        @JavascriptInterface
+        public void pushInit() {
+            runOnUiThread(() -> {
+                if (android.os.Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+                    requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIF);
+                else getPushToken();
+            });
+        }
+        /** the page is ready: deliver a notification tap that opened the app */
+        @JavascriptInterface
+        public void ready() { runOnUiThread(MainActivity.this::sendOpen); }
     }
 
     private final Executor mainExec = r -> new android.os.Handler(android.os.Looper.getMainLooper()).post(r);

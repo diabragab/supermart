@@ -17,6 +17,10 @@ database_name = "bm-db"
 database_id = "bb12b19f-a579-4e2c-adea-9c1189bd69f0"
 migrations_dir = "migrations"
 
+[[kv_namespaces]]
+binding = "BACKUP"
+id = "314730f94d1f44419b38b3e99a1a29d9"
+
 [triggers]
 crons = ["17 3 * * *"]
 
