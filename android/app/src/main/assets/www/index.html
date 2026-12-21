@@ -1896,6 +1896,7 @@ async function fetchAcc(id){
    Email/Password accounts behind the scenes (<phone>@customers… / <username>@staff…),
    which works on the free Spark plan. Role + profile live in Firestore users/{uid}. */
 const PROD=!!(CFG.projectId&&CFG.apiKey&&CFG.auth!==false);
+const PRIVACY_URL=CFG.privacyUrl||"https://diabragab.github.io/supermart/privacy.html";
 const DOM_C="customers.bm-market.app",DOM_S="staff.bm-market.app";
 const STAFF_ROLES=["owner","manager","cashier","inventory","accountant"];
 let memPw=null,OWNER_FREE=false;
@@ -1977,6 +1978,8 @@ if(Array.isArray(S.cart))S.cart=S.cart.filter(l=>!noSale(S.products.find(x=>x.id
 const cCats=()=>CATS.filter(c=>!NOSALE.includes(c[0]));
 const cProds=()=>NOSALE.length?S.products.filter(p=>!NOSALE.includes(p.c)):S.products;
 async function checkUpdate(manual){
+  /* Google Play builds update only through Google Play (Play policy: no self-updating) */
+  if(BLD.play){if(manual)location.href="https://play.google.com/store/apps/details?id=com.bm.supermarket";return}
   if(!BLD.n||!BLD.ch){if(manual)toast("النسخة دي مش من البناء الرسمي");return}
   if(!manual&&Date.now()-(S.updAt||0)<6*36e5)return;
   try{
@@ -2101,11 +2104,12 @@ function createCustomer(uid,doc,lk){
 const canGoogle=()=>PROD&&!!CFG.googleClientId&&!!(window.BMNative&&window.BMNative.googleSignIn);
 function googleStart(){if(!canGoogle())return toast("الدخول بجوجل مش متاح على الجهاز ده");toast("⏳ جاري فتح حسابات جوجل…");try{window.BMNative.googleSignIn(CFG.googleClientId)}catch(e){toast("حصل خطأ في الدخول بجوجل")}}
 window.bmGoogle=async(tok,err)=>{
-  if(err){if(err!=="cancel")toast(err==="noaccount"?"مفيش حساب جوجل على الجهاز – ضيف حساب من الإعدادات":"الدخول بجوجل مكملش: "+err);return}
+  if(err){delAfterGoogle=false;if(err!=="cancel")toast(err==="noaccount"?"مفيش حساب جوجل على الجهاز – ضيف حساب من الإعدادات":"الدخول بجوجل مكملش: "+err);return}
   toast("⏳ جاري تسجيل الدخول…");
   try{
     const j=await authCall("signInWithIdp",{postBody:"id_token="+encodeURIComponent(tok)+"&providerId=google.com",requestUri:"http://localhost",returnSecureToken:true,returnIdpCredential:true});
     setAuth(j);
+    if(delAfterGoogle){delAfterGoogle=false;const c=me();if(c){try{return await delAcctProd(c)}catch(e){return toast(aErr(e))}}}
     const d=await dbGet("users",j.localId);
     if(d){const prof=profOf(j.localId,d);if(!prof){S.auth=null;save();return toast("الحساب ده مش مفعّل")}applyUser(j.localId,d);return startSession(prof,false)}
     googleProfile(j);
@@ -2231,7 +2235,7 @@ function loginView(){
    </form>
    ${canGoogle()?`<div class="row" style="margin:14px 0 10px;gap:10px"><span class="sp" style="height:1px;background:var(--line)"></span><span class="xs muted">أو</span><span class="sp" style="height:1px;background:var(--line)"></span></div>
    <button class="btn blk" data-a="google" style="display:flex;align-items:center;justify-content:center;gap:10px;background:#fff;color:#1f1f1f;border:1px solid #dadce0;box-shadow:none"><svg width="20" height="20" viewBox="0 0 48 48"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg><b>المتابعة بحساب جوجل</b></button>`:""}
-   ${reg?`<p class="xs muted" style="margin:10px 0 0">التسجيل هنا للعملاء فقط. حسابات الموظفين بيعملها المدير من لوحة التحكم.</p>`:PROD?`<p class="xs muted" style="margin:10px 0 0">الموظفين: ادخلوا باسم المستخدم اللي المدير عملهولكم.</p>${OWNER_FREE?`<button class="btn gold blk" style="margin-top:10px" data-a="ownersetup">👑 إعداد حساب المالك (أول مرة بس)</button>`:""}`:`
+   ${reg?`<p class="xs muted" style="margin:10px 0 0">التسجيل هنا للعملاء فقط. حسابات الموظفين بيعملها المدير من لوحة التحكم.</p><p class="xs muted" style="margin:6px 0 0">بإنشاء الحساب إنت موافق على <a href="${PRIVACY_URL}" style="color:var(--pri)">سياسة الخصوصية</a>.</p>`:PROD?`<p class="xs muted" style="margin:10px 0 0">الموظفين: ادخلوا باسم المستخدم اللي المدير عملهولكم.</p>${OWNER_FREE?`<button class="btn gold blk" style="margin-top:10px" data-a="ownersetup">👑 إعداد حساب المالك (أول مرة بس)</button>`:""}`:`
    <div class="demo"><div class="xs b muted">حسابات تجريبية للعرض (اضغط للدخول):</div>
     <button data-a="quick" data-v="admin">👑 <b>المالك / الأدمن</b><span class="sp"></span><span class="ltr muted xs">admin / 1234</span></button>
     <button data-a="quick" data-v="cashier">🧾 <b>كاشير</b><span class="sp"></span><span class="ltr muted xs">cashier / 1234</span></button>
@@ -2388,7 +2392,49 @@ function custProfile(){
    <div class="sec"><h2>عناويني</h2><a data-a="addaddr">+ إضافة</a></div>
    <div class="card list">${c.addr.map(a=>`<div class="li sm">📍 ${esc(a)}</div>`).join("")}</div>
    ${themeCard()}
-   ${verCard()}<button class="btn red blk" style="margin-top:14px" data-a="logout">تسجيل الخروج</button><a class="xs muted" style="display:block;text-align:center;margin-top:12px" href="img/p/CREDITS.txt">مصادر صور المنتجات</a></main>`;
+    ${verCard()}<button class="btn red blk" style="margin-top:14px" data-a="logout">تسجيل الخروج</button>
+   <div class="card list menu" style="margin-top:14px"><a class="li sm" href="${PRIVACY_URL}"><span class="ico">🔒</span><b class="sp">سياسة الخصوصية</b><span>←</span></a><button class="li sm" data-a="delacct" style="color:var(--sale)"><span class="ico">🗑️</span><b class="sp">حذف حسابي نهائياً</b><span>←</span></button></div>
+   <a class="xs muted" style="display:block;text-align:center;margin-top:12px" href="img/p/CREDITS.txt">مصادر صور المنتجات</a></main>`;
+}
+/* Google Play: customers can delete their own account (Firebase Auth user + users/{uid} + logins/{phone|email}).
+   Firebase wants a fresh sign-in first: password accounts type their password, Google accounts pick Google again. */
+let delAfterGoogle=false;
+function delAcctSheet(){
+  const c=me();if(!c)return;
+  const lk=(S.loginMap||{})[c.phone],isG=PROD&&lk==="G";
+  const s=sheet(`<h2>حذف الحساب نهائياً</h2><p class="sm muted">هيتمسح حسابك وبياناتك (الاسم، رقم الموبايل، الإيميل، العناوين، نقاط الولاء) ومش هتقدر ترجعه. الطلبات القديمة بتفضل عند المحل لأنها فواتير بيع.</p>
+   ${PROD&&!isG?`<label class="lbl">اكتب كلمة السر للتأكيد</label><input id="da_p" type="password">`:isG?`<p class="sm muted">هنطلب منك تختار حساب جوجل تاني للتأكيد.</p>`:""}
+   <button class="btn red blk" id="da_ok" style="margin-top:12px">احذف حسابي</button><button class="btn blk" style="margin-top:8px" id="da_no">رجوع</button>`);
+  s.querySelector("#da_no").onclick=closeSheet;
+  s.querySelector("#da_ok").onclick=async()=>{
+    const b=s.querySelector("#da_ok");
+    try{
+      if(isG){if(!canGoogle())return toast("الدخول بجوجل مش متاح على الجهاز ده");delAfterGoogle=true;closeSheet();return googleStart()}
+      if(PROD){
+        const p=s.querySelector("#da_p").value;if(!p)return toast("اكتب كلمة السر");
+        b.disabled=true;toast("⏳ جاري حذف الحساب…");
+        const rl=await resolveLogin(c.phone);if(rl.google)throw new Error("الحساب ده متسجل بجوجل");
+        setAuth(await authCall("signInWithPassword",{email:rl.email,password:p,returnSecureToken:true}));
+        return delAcctProd(c);
+      }
+      if(DB.on){b.disabled=true;await dbDel("customers",c.phone)} /* older shared-Firestore demo mode */
+      delAcctLocal(c);
+    }catch(e){b.disabled=false;toast(aErr(e))}
+  };
+}
+async function delAcctProd(c){
+  if(S.auth.uid!==c.uid)throw new Error("الحساب اللي اخترته مش هو الحساب ده");
+  const keys=[c.phone];if(c.email)keys.push(String(c.email).toLowerCase());
+  const own=[];for(const k of keys){try{const d=await dbGet("logins",k);if(d&&d.uid===c.uid)own.push(k)}catch(e){}}
+  await dbCommitRaw([{delete:FS_BASE()+"/users/"+c.uid},...own.map(k=>({delete:FS_BASE()+"/logins/"+k}))]);
+  await authCall("delete",{idToken:S.auth.idToken});
+  delAcctLocal(c);
+}
+function delAcctLocal(c){
+  S.customers=S.customers.filter(x=>x!==c);S.orders=S.orders.filter(o=>o.phone!==c.phone);S.cart=[];
+  if(S.creds)for(const k of Object.keys(S.creds))if(S.creds[k].prof&&S.creds[k].prof.uid===c.uid)delete S.creds[k];
+  if(S.loginMap){delete S.loginMap[c.phone];if(c.email)delete S.loginMap[String(c.email).toLowerCase()]}
+  closeAll();A.logout();toast("✓ اتمسح حسابك");
 }
 function themeCard(){return `<div class="card row" style="margin-top:14px"><span>🌙</span><b class="sp">الوضع الليلي</b><div class="seg" style="width:150px"><button class="${S.theme==="light"?"on":""}" data-a="theme" data-v="light">فاتح</button><button class="${S.theme==="dark"?"on":""}" data-a="theme" data-v="dark">داكن</button></div></div>`}
 
@@ -2795,6 +2841,7 @@ const A={
     sheet(`<h2>تأكيد رقم الموبايل</h2><p class="sm muted">بعتنالك كود على <span class="ltr">${u}</span> (للعرض: الكود هو <b>1234</b>)</p><input id="otp" inputmode="numeric" class="ltr" style="text-align:center;font-size:24px;letter-spacing:10px" maxlength="4"><button class="btn pri blk" style="margin-top:12px" id="otpok">تأكيد</button>`).querySelector("#otpok").onclick=()=>{if($("#otp").value!=="1234")return toast("الكود غلط");const nc={phone:u,pass:p,name:n,addr:["القاهرة – عنوان تجريبي"],pts:50,since:Date.now()};S.customers.push(nc);markDirty(nc);closeAll();loginMode="login";doLogin(u,p);toast("🎉 أهلاً بيك! هدية 50 نقطة")}},
   guest:()=>{guest=true;R={tab:"home"};S.session=null;render()},
   tologin:()=>{guest=false;S.session=null;R={tab:"login"};loginMode="login";render()},
+  delacct:()=>delAcctSheet(),
   logout:()=>{guest=false;S.session=null;S.auth=null;memPw=null;save();R={tab:"login"};hist.length=0;closeAll();render()},
   theme:v=>{S.theme=v;render()},
   prod:v=>prodSheet(+v),
