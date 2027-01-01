@@ -604,7 +604,7 @@ body{overflow-x:hidden}
 <script>
 "use strict";
 /* ================= DATA ================= */
-const CATS=[["veg","خضار وفاكهة","🥬"],["dairy","ألبان وبيض","🧀"],["bakery","مخبوزات","🥖"],["meat","لحوم ودواجن","🍗"],["grocery","بقالة","🍚"],["drinks","مشروبات","🥤"],["snacks","حلويات وسناكس","🍫"],["clean","منظفات","🧼"],["frozen","مجمدات","🧊"],["water","مياه","💧"],["nuts","لب ومكسرات","🥜"],["personal","عناية شخصية","🧴"],["tobacco","سجاير ومعسل","🚬"]];
+const CATS=[["veg","خضار وفاكهة","🥬"],["dairy","ألبان وبيض","🧀"],["bakery","مخبوزات","🥖"],["meat","لحوم ودواجن","🍗"],["grocery","بقالة","🍚"],["drinks","مشروبات","🥤"],["snacks","حلويات وسناكس","🍫"],["clean","منظفات","🧼"],["frozen","مجمدات","🧊"],["water","مياه","💧"],["nuts","لب ومكسرات","🥜"],["personal","عناية شخصية","🧴"],["tobacco","ركن التدخين","🚬"]];
 const SEED_P=[
  [2001, "6223007527460", "حليب المراعي كامل الدسم - 1.5 لتر - 4 زجاجات", "dairy", 279.45, 240.25, "🥛", 18],
  [2002, "6223000350003", "حليب كامل الدسم جهينة - 1.5 لتر", "dairy", 74.75, 64.25, "🥛", 24],
@@ -2249,14 +2249,15 @@ const newOrderId=()=>"BM-"+Date.now().toString(36).slice(-5).toUpperCase()+Math.
 const BLD=window.BM_BUILD||{n:0,ch:""};
 /* Google Play does not allow apps that facilitate tobacco sales: tobacco is hidden from customers in every build
    (browse, search, offers, cart, reorder). Staff POS/inventory still see and sell everything. */
-const NOSALE=["tobacco"];
+/* web version (browser / iPhone home screen): always the newest, the server updates it with every release */
+const WEB=!window.BMNative;
+/* the website shows tobacco in its own section ("ركن التدخين"); the apps hide it from customers */
+const NOSALE=WEB?[]:["tobacco"];
 /* the owner can choose which products customers see (Settings: "اختيار المنتجات اللي تظهر للعملاء"), separately for
    the website and the app. While it is on, only products marked p.sh show in the store; staff still see everything. */
 const PICK=()=>{const t=S.shopSet||{};return WEB?t.pickWeb==="1":t.pickApp==="1"};
 const noSale=p=>!!p&&(NOSALE.includes(p.c)||PICK()&&!p.sh);
 if(Array.isArray(S.cart))S.cart.forEach(l=>{if(l.pa==null){const p=S.products.find(x=>x.id===l.id);if(p)l.pa=price(p)}});
-/* web version (browser / iPhone home screen): always the newest, the server updates it with every release */
-const WEB=!window.BMNative;
 const cProds=()=>S.products.filter(p=>!noSale(p));
 const cCats=()=>{if(!PICK())return CATS.filter(c=>!NOSALE.includes(c[0]));const has=new Set(cProds().map(p=>p.c));return CATS.filter(c=>has.has(c[0]))};
 if(Array.isArray(S.cart))S.cart=S.cart.filter(l=>!noSale(S.products.find(x=>x.id===l.id)));
