@@ -2153,7 +2153,7 @@ async function pushOrdersProd(){
    The server keeps each product (no buying price for customers), its stock and every invoice.
    Sales and returns change stock on the server, so two phones never overwrite each other.
    The owner uploads the built-in catalog once from Settings. */
-const catDoc=p=>({bc:p.bc,n:p.n,c:p.c,p:p.p,offer:p.offer||null,e:p.e,kg:!!p.kg,min:p.min||0,iv:p.iv||0,h:p.h||[]});
+const catDoc=p=>({bc:p.bc,n:p.n,c:p.c,p:p.p,offer:p.offer||null,e:p.e,kg:!!p.kg,min:p.min||0,iv:p.iv||0,h:p.h||[],sh:!!p.sh});
 const canCost=()=>isStaff()&&["owner","manager","inventory","accountant"].includes(S.session.role);
 const canAllSales=()=>isStaff()&&["owner","manager","accountant"].includes(S.session.role);
 const CATON=()=>PROD&&S.cat.online;
@@ -2196,7 +2196,7 @@ function applySync(j){
   S.cat.online=!!j.catOn;OWNER_FREE=!j.ownerSet;S.shopSet=j.settings||{};festApply();
   const edit=new Set(S.cat.pq.map(x=>x.id));
   (j.catalog||[]).forEach(o=>{if(edit.has(o.id))return;let p=prod(o.id);if(!p){p={id:o.id,st:0,cost:0};S.products.push(p)}
-    Object.assign(p,{bc:o.bc,n:o.n,c:o.c,p:+o.p,offer:o.offer?+o.offer:null,e:o.e,kg:!!o.kg,min:+o.min||0,iv:+o.iv||0,h:Array.isArray(o.h)?o.h:[]});
+    Object.assign(p,{bc:o.bc,n:o.n,c:o.c,p:+o.p,offer:o.offer?+o.offer:null,e:o.e,kg:!!o.kg,min:+o.min||0,iv:+o.iv||0,h:Array.isArray(o.h)?o.h:[],sh:!!o.sh});
     if(o.cost!=null)p.cost=+o.cost;ch=true});
   if(j.stock){const d=pendDelta(),se=new Set(S.cat.pq.filter(x=>x.st).map(x=>x.id));
     j.stock.forEach(x=>{const p=prod(x.id);if(!p||se.has(x.id))return;const st=r2(Math.max(0,(+x.st||0)+(d[x.id]||0)));if(st!==p.st){p.st=st;ch=true}})}
@@ -2250,13 +2250,16 @@ const BLD=window.BM_BUILD||{n:0,ch:""};
 /* Google Play does not allow apps that facilitate tobacco sales: tobacco is hidden from customers in every build
    (browse, search, offers, cart, reorder). Staff POS/inventory still see and sell everything. */
 const NOSALE=["tobacco"];
-const noSale=p=>!!p&&NOSALE.includes(p.c);
-if(Array.isArray(S.cart))S.cart=S.cart.filter(l=>!noSale(S.products.find(x=>x.id===l.id)));
+/* the owner can choose which products customers see (Settings: "اختيار المنتجات اللي تظهر للعملاء"), separately for
+   the website and the app. While it is on, only products marked p.sh show in the store; staff still see everything. */
+const PICK=()=>{const t=S.shopSet||{};return WEB?t.pickWeb==="1":t.pickApp==="1"};
+const noSale=p=>!!p&&(NOSALE.includes(p.c)||PICK()&&!p.sh);
 if(Array.isArray(S.cart))S.cart.forEach(l=>{if(l.pa==null){const p=S.products.find(x=>x.id===l.id);if(p)l.pa=price(p)}});
-const cCats=()=>CATS.filter(c=>!NOSALE.includes(c[0]));
-const cProds=()=>NOSALE.length?S.products.filter(p=>!NOSALE.includes(p.c)):S.products;
 /* web version (browser / iPhone home screen): always the newest, the server updates it with every release */
 const WEB=!window.BMNative;
+const cProds=()=>S.products.filter(p=>!noSale(p));
+const cCats=()=>{if(!PICK())return CATS.filter(c=>!NOSALE.includes(c[0]));const has=new Set(cProds().map(p=>p.c));return CATS.filter(c=>has.has(c[0]))};
+if(Array.isArray(S.cart))S.cart=S.cart.filter(l=>!noSale(S.products.find(x=>x.id===l.id)));
 async function checkUpdate(manual){
   if(WEB){if(manual){toast("⏳ بيحدّث…");location.reload()}return}
   /* Google Play builds update only through Google Play (Play policy: no self-updating) */
@@ -2599,7 +2602,8 @@ function pcard(p){
 function custHome(){
   const c=me();
   const offers=cProds().filter(p=>p.offer);
-  const best=[2018,2005,1050,1084,2252,1073,1052,2042,2888,1054,2596].map(prod).filter(Boolean);
+  const best=[2018,2005,1050,1084,2252,1073,1052,2042,2888,1054,2596].map(prod).filter(p=>p&&!noSale(p));
+  const none=PICK()&&!cProds().length;
   const addr=c&&c.addr&&c.addr[0]?c.addr[0].split("–")[0].trim():"القاهرة";
   return `<header class="hero-top"><div class="row"><span class="logo">B<i>&amp;</i>M</span><div class="sp"><div class="hello">${c?`أهلاً، ${esc(c.name.split(" ")[0])} 👋`:"أهلاً بيك في B&amp;M 👋"}</div><div class="loc">${ic("pin")} التوصيل إلى <b>${esc(addr)}</b></div></div><button class="ib" data-a="tab" data-v="cart">${ic("cart")}${cartCount()?`<i class="dot">${cartCount()}</i>`:""}</button></div>
    <div class="search" data-a="tab" data-v="search"><span>${ic("search")}</span><input placeholder="ابحث عن منتج… رز، زيت، لبن" readonly></div></header>`+
@@ -2613,15 +2617,16 @@ function custHome(){
    </div><div class="dots"><i class="on"></i><i></i><i></i></div></div>
    ${S.coupon?`<div class="coupon" style="margin-top:10px"><span style="font-size:24px">🎟️</span><div class="sp sm"><b>عندك كوبون: ${esc(S.coupon.l)}</b><div class="xs muted">هيتطبق أوتوماتيك في السلة • صالح النهارده</div></div></div>`:""}
    <div class="card row" style="margin-top:10px;padding:10px 14px"><span style="font-size:22px">🛵</span><div class="sp sm">${shipFee()?`<b>توصيل مجاني</b> للطلبات فوق ${fmt(freeOver())}`:`<b>التوصيل مجاني</b>`} • التوصيل خلال 45 دقيقة</div></div>
-   <div class="sec"><h2>الأقسام</h2><a data-a="tab" data-v="cats">الكل</a></div>
+   ${none?`<div class="empty" style="margin-top:14px"><div>🛒</div><b>المتجر بيتجهّز</b><p>المنتجات هتنزل هنا قريب جداً، ارجع لنا تاني 💚</p></div>`:`<div class="sec"><h2>الأقسام</h2><a data-a="tab" data-v="cats">الكل</a></div>
    <div class="cats anim">${(cCats().length>12?cCats().slice(0,11):cCats()).map(([k,n,e])=>`<button class="cat" data-a="go" data-v="cat" data-x="${k}" style="--c:var(--c-${k})"><span>${e}</span>${n}</button>`).join("")}${cCats().length>12?`<button class="cat" data-a="tab" data-v="cats" style="--c:var(--sunk)"><span>🗂️</span>كل الأقسام</button>`:""}</div>
    <div class="sec"><h2>عروض اليوم</h2><a data-a="go" data-v="cat" data-x="offers">عرض الكل</a></div>
    <div class="hscroll anim">${offers.map(pcard).join("")}</div>
    <div class="sec"><h2>الأكثر مبيعاً</h2></div>
-   <div class="pgrid anim">${best.map(pcard).join("")}</div>
+   <div class="pgrid anim">${best.map(pcard).join("")}</div>`}
   </main>${spunToday()?"":`<button class="wheel-fab" data-a="wheel" aria-label="عجلة الحظ"><span class="wf-w">${wheelSVG(true)}</span><span class="wf-t"><b>لفّة اليوم</b><small>جايزة مستنياك</small></span></button>`}`;
 }
 function custCats(){
+  if(!cCats().length)return topbar("الأقسام")+`<main class="main"><div class="empty"><div>🛒</div><b>المتجر بيتجهّز</b><p>المنتجات هتنزل هنا قريب جداً، ارجع لنا تاني 💚</p></div></main>`;
   return topbar("الأقسام")+`<main class="main"><div class="col anim">${cCats().map(([k,n,e])=>{const c=cProds().filter(p=>p.c===k).length;return `<button class="card row" data-a="go" data-v="cat" data-x="${k}"><span class="ico" style="font-size:28px;background:var(--c-${k})">${e}</span><div class="sp" style="text-align:start"><b>${n}</b><div class="xs muted">${c} منتج</div></div><span class="muted">←</span></button>`}).join("")}</div></main>`;
 }
 function custCat(){
@@ -2658,6 +2663,7 @@ const shipFee=()=>setNum("deliveryFee",15),freeOver=()=>setNum("freeOver",300),m
 function cartTotals(delivery){const sub=cartSub();let fee=delivery&&sub<freeOver()?shipFee():0;if(S.coupon&&S.coupon.t==="ship")fee=0;const disc=couponDisc(sub);return{sub,fee,disc,total:r2(Math.max(0,sub+fee-disc))}}
 function totalsHTML(t){const c=S.coupon;return `<div class="tot"><span>المجموع</span><b>${fmt(t.sub)}</b></div><div class="tot"><span>التوصيل</span><b>${t.fee?fmt(t.fee):"مجاني"+(c&&c.t==="ship"?" 🎡":"")}</b></div>${t.disc?`<div class="tot" style="color:var(--sale)"><span>🎡 خصم العجلة (${esc(c.l)})</span><b>- ${fmt(t.disc)}</b></div>`:""}${c&&c.t==="amt"&&!t.disc?`<div class="xs" style="color:var(--warn)">🎟️ كوبون ${esc(c.l)} بيتفعل للطلبات فوق ${c.min||150} ج.م</div>`:""}<div class="tot big"><span>الإجمالي</span><span>${fmt(t.total)}</span></div>`}
 function custCart(){
+  if(S.cart.some(l=>noSale(prod(l.id))))S.cart=S.cart.filter(l=>!noSale(prod(l.id)));
   if(!S.cart.length)return topbar("السلة")+`<main class="main"><div class="empty"><div>🛒</div><b>السلة فاضية</b><p>ابدأ التسوق وضيف منتجاتك</p><button class="btn pri" data-a="tab" data-v="home">تسوق دلوقتي</button></div></main>`;
   const sub=cartSub(),fee=sub>=300?0:15;
   return topbar(`السلة (${cartCount()})`,{right:`<button class="ib" data-a="clearcart">${ic("trash")}</button>`})+`<main class="main">
@@ -2792,6 +2798,9 @@ async function loadResets(){if(Date.now()-(loadResets.t||0)<15000)return;loadRes
 /* owner: daily backup status (the server saves every table each night at about 5 AM Cairo time) */
 const backupCard=()=>!PROD||!S.session||S.session.role!=="owner"?"":`<div class="card row" style="margin-top:12px"><span style="font-size:26px">💾</span><div class="sp"><b>نسخة احتياطية يومية</b><div class="xs muted">${S.bk&&S.bk.last?`آخر نسخة: ${dt(S.bk.last.t)} ${tm(S.bk.last.t)} • محفوظ ${S.bk.days.length} يوم`:"السيرفر بيحفظ نسخة من كل البيانات كل يوم الفجر، وبيحتفظ بآخر 30 يوم."}</div></div><button class="btn sm" data-a="bknow">نسخة دلوقتي</button></div>`;
 async function loadBackup(){if(!PROD||!S.session||S.session.role!=="owner"||Date.now()-(loadBackup.t||0)<6e4)return;loadBackup.t=Date.now();try{S.bk=await api("GET","/backup");if(R.tab==="settings")render()}catch(e){}}
+const pickCard=()=>!PROD||!S.session||!["owner","manager"].includes(S.session.role)?"":(()=>{const t=S.shopSet||{},n=S.products.filter(p=>p.sh&&!NOSALE.includes(p.c)).length;
+  const row=(k,ic,l)=>`<div class="row" style="margin-top:8px"><span>${ic}</span><div class="sp sm">${l}: <b>${t[k==="app"?"pickApp":"pickWeb"]==="1"?"المختار بس":"كل المنتجات"}</b></div><button class="btn sm" data-a="picktog" data-v="${k}">${t[k==="app"?"pickApp":"pickWeb"]==="1"?"اظهر الكل":"المختار بس"}</button></div>`;
+  return `<div class="card" style="margin-top:12px"><div class="row"><span style="font-size:26px">👁️</span><div class="sp"><b>المنتجات اللي تظهر للعملاء</b><div class="xs muted">لما تختار "المختار بس"، العميل يشوف المنتجات اللي معلّم عليها 👁️ بس. انت مختار دلوقتي <b>${n}</b> منتج. بتختارهم من المخزون (فلتر 🙈 مخفي أو القسم ثم "اظهر") أو من صفحة المنتج. ولا منتج بيتمسح.</div></div></div>${row("web","🌐","الموقع")}${row("app","📱","أبلكيشن الموبايل")}</div>`})();
 const festCard=()=>!PROD||!S.session||!["owner","manager"].includes(S.session.role)?"":`<div class="card row" style="margin-top:12px"><span style="font-size:26px">🎄</span><div class="sp"><b>شكل الأعياد (الكريسماس ورأس السنة)</b><div class="xs muted">لون أحمر وزينة وتلج على كل الشاشات لكل العملاء. اقفله بعد الموسم.</div></div><button class="btn sm ${(S.shopSet||{}).fest==="1"?"":"pri"}" data-a="festtog">${(S.shopSet||{}).fest==="1"?"إيقاف":"تشغيل"}</button></div>`;
 const payCard=()=>!PROD||!S.session||!["owner","manager"].includes(S.session.role)?"":`<div class="card col" style="margin-top:12px"><b>📲 الدفع بإنستاباي</b><div class="xs muted">لو كتبت عنوان إنستاباي، العملاء هيلاقوا "تحويل إنستاباي" في طرق الدفع.</div>
   <label class="lbl">عنوان إنستاباي (IPA)</label><input id="set_ip" class="ltr" value="${esc((S.shopSet||{}).instapay||"")}" placeholder="bmmarket@instapay">
@@ -3045,18 +3054,22 @@ function orderNext(id){
 }
 
 /* ---- Inventory ---- */
-let invF="all",invQ="";
+let invF="all",invQ="",invC="";
 function aInv(){
   if(R.x==="low"){invF="low";R.x=null}
   return aTop("المخزون")+`<main class="main">${PROD?catCard().replace("margin-top:12px","margin-bottom:10px"):""}<div class="row" style="gap:8px"><div class="search sp"><span>${ic("search")}</span><input id="iq" placeholder="بحث بالاسم أو الباركود" value="${esc(invQ)}" autocomplete="off"></div><button class="btn pri" data-a="invscan" style="flex:none;height:48px">📷 امسح</button></div>
-  <div class="chips" style="margin:10px 0">${[["all","الكل"],["low","منخفض"],["out","نفد"],["offer","عليه عرض"]].map(([k,n])=>`<button class="chip ${invF===k?"on":""}" data-a="invf" data-v="${k}">${n}</button>`).join("")}</div>
+  <div class="chips" style="margin:10px 0">${[["all","الكل"],["low","منخفض"],["out","نفد"],["offer","عليه عرض"],["shown","👁️ ظاهر للعملاء"],["hidden","🙈 مخفي"]].map(([k,n])=>`<button class="chip ${invF===k?"on":""}" data-a="invf" data-v="${k}">${n}</button>`).join("")}</div>
+  <select id="ic" style="margin-bottom:10px"><option value="">كل الأقسام</option>${CATS.map(([k,n,e])=>`<option value="${k}" ${invC===k?"selected":""}>${e} ${n}</option>`).join("")}</select>
   <div class="grid2" style="margin-bottom:10px"><div class="kpi"><div class="l">قيمة المخزون (تكلفة)</div><div class="v num" style="font-size:18px">${fmt(S.products.reduce((a,p)=>a+p.cost*p.st,0))}</div></div><div class="kpi"><div class="l">عدد الأصناف</div><div class="v num" style="font-size:18px">${S.products.length}</div></div></div>
   <div class="card list" id="il">${invList()}</div>${can("inv")?`<button class="fab" data-a="newprod">+</button>`:""}</main>`;
 }
+const invRows=()=>{const f={all:()=>1,low:p=>p.st<=p.min&&p.st>0,out:p=>p.st<=0,offer:p=>p.offer,shown:p=>p.sh,hidden:p=>!p.sh};
+  return S.products.filter(f[invF]).filter(p=>!invC||p.c===invC).filter(p=>!invQ||p.n.includes(invQ)||p.bc.includes(invQ))};
 function invList(){
-  const f={all:()=>1,low:p=>p.st<=p.min&&p.st>0,out:p=>p.st<=0,offer:p=>p.offer};
-  const l=S.products.filter(f[invF]).filter(p=>!invQ||p.n.includes(invQ)||p.bc.includes(invQ));
-  return l.map(p=>`<button class="li" data-a="editp" data-v="${p.id}"><span class="ico">${pic(p)}</span><div class="sp" style="min-width:0"><b class="sm">${esc(p.n)}</b><div class="xs muted ltr" style="text-align:right">${p.bc}</div><div class="xs"><b style="color:var(--accent)">${fmt(price(p))}</b>${p.offer?` <s class="muted">${fmt0(p.p)}</s>`:""} <span class="muted">• تكلفة ${fmt(p.cost)}</span></div></div>${stockTag(p)}</button>`).join("")||`<div class="empty">مفيش نتايج</div>`;
+  const l=invRows(),sh=l.filter(p=>p.sh).length;
+  /* show / hide everything in the current list (filter + category + search) in the customers' store */
+  const bar=CATON()&&can("inv")&&l.length?`<div class="row" style="gap:6px;padding:8px 0;border-bottom:1px solid var(--line);flex-wrap:wrap"><span class="xs muted sp">في المتجر: <b>${sh}</b> ظاهر من ${l.length}</span>${sh<l.length?`<button class="btn sm pri" data-a="invshow" data-v="1">👁️ اظهر ${l.length-sh===1?"ده":"الـ "+(l.length-sh)+" دول"}</button>`:""}${sh?`<button class="btn sm" data-a="invshow" data-v="">🙈 اخفي ${sh===1?"ده":"الـ "+sh+" دول"}</button>`:""}</div>`:"";
+  return bar+l.map(p=>`<button class="li" data-a="editp" data-v="${p.id}"><span class="ico">${pic(p)}</span><div class="sp" style="min-width:0"><b class="sm">${esc(p.n)}</b><div class="xs muted ltr" style="text-align:right">${p.bc}</div><div class="xs"><b style="color:var(--accent)">${fmt(price(p))}</b>${p.offer?` <s class="muted">${fmt0(p.p)}</s>`:""} <span class="muted">• تكلفة ${fmt(p.cost)}</span> ${p.sh?"👁️":"<span class=\"muted\">🙈</span>"}</div></div>${stockTag(p)}</button>`).join("")||`<div class="empty">مفيش نتايج</div>`;
 }
 /* ---- camera barcode scanner: Android app = Google code scanner (native), browser = BarcodeDetector or ZXing ---- */
 let scanRes=null;
@@ -3098,6 +3111,7 @@ function editProd(id,newBc){
    <div class="grid2"><div><label class="lbl">الرصيد الافتتاحي</label><input id="e_st" type="number" value="0"></div><div><label class="lbl">بيع بالوزن؟</label><select id="e_kg"><option value="">لا – بالقطعة</option><option value="1">نعم – بالكيلو</option></select></div></div>`}
    <div class="grid2"><div><label class="lbl">سعر البيع</label><input id="e_p" type="number" inputmode="decimal" value="${p.p||""}"></div><div><label class="lbl">سعر التكلفة</label><input id="e_cost" type="number" inputmode="decimal" value="${p.cost||""}"></div></div>
    <div class="grid2"><div><label class="lbl">سعر العرض (اختياري)</label><input id="e_off" type="number" inputmode="decimal" value="${p.offer||""}"></div><div><label class="lbl">حد إعادة الطلب</label><input id="e_min" type="number" value="${p.min}"></div></div>
+   <div><label class="lbl">يظهر للعملاء في المتجر؟</label><select id="e_sh"><option value="1" ${id&&!p.sh?"":"selected"}>👁️ أيوه – يظهر</option><option value="" ${id&&!p.sh?"selected":""}>🙈 لأ – مخفي (للمحل بس)</option></select></div>
    ${can("inv")?`<div><span class="lbl">صورة المنتج</span><div class="row"><span class="ico" id="e_pv" style="font-size:36px;min-width:48px;text-align:center">${pic(p)}</span><div class="sp col" style="gap:6px"><div class="row"><button class="btn sm" id="e_cam">📷 كاميرا</button><button class="btn sm" id="e_gal">🖼️ من المعرض</button></div>${p.iv>0||IMG.has(p.id)&&p.iv!==-1?`<button class="btn sm" id="e_rm" style="color:var(--sale)">🗑️ شيل الصورة</button>`:""}</div></div><input type="file" id="e_fc" accept="image/*" capture="environment" hidden><input type="file" id="e_fg" accept="image/*" hidden></div>`:""}
    ${id&&(p.h||[]).length?`<div class="xs muted">📈 آخر تغييرات السعر: ${(p.h||[]).slice(-3).reverse().map(e=>`كان ${fmt(e[1])} لحد ${dt(e[0])}`).join(" • ")}</div>`:""}
    ${id?`<button class="btn blk" data-a="po" data-v="${p.id}">📝 طلب توريد من المورد</button>`:""}</div><div class="sheet-save"><button class="btn pri blk" id="esave">💾 حفظ</button></div>`);
@@ -3112,7 +3126,7 @@ function editProd(id,newBc){
     const g=k=>{const e=s.querySelector("#e_"+k);return e?e.value:null};
     if(!id){if(!g("n").trim())return toast("اكتب اسم المنتج");if(g("bc")&&S.products.some(x=>x.bc===g("bc").trim()))return toast("الباركود ده متسجل لمنتج تاني");p.id=CATON()?Math.max(Math.max(...S.products.map(x=>x.id))+1,Math.floor(Date.now()/1000)):Math.max(...S.products.map(x=>x.id))+1;p.n=g("n").trim();p.e=g("e")||"🛒";p.bc=(g("bc")||"").trim()||("BM"+p.id);p.c=g("c");p.kg=!!g("kg");S.products.push(p)}
     if(id){const bc=(g("bc")||"").trim();if(bc&&bc!==p.bc){if(S.products.some(x=>x.bc===bc&&x.id!==p.id))return toast("الباركود ده متسجل لمنتج تاني");p.bc=bc}}
-    p.st=+g("st")||0;p.p=+g("p")||p.p;p.cost=+g("cost")||p.cost;p.offer=+g("off")||null;p.min=+g("min")||0;
+    p.st=+g("st")||0;p.p=+g("p")||p.p;p.cost=+g("cost")||p.cost;p.offer=+g("off")||null;p.min=+g("min")||0;p.sh=!!g("sh");
     if(p.offer&&p.offer>=p.p)p.offer=null;
     if(id&&r2(price(p))!==r2(pr0))p.h=(p.h||[]).concat([[Date.now(),pr0]]).slice(-6);
     if(nImg!==null){const b=s.querySelector("#esave");b.disabled=true;b.textContent="⏳ جاري رفع الصورة…";
@@ -3199,7 +3213,7 @@ function aShift(){
    `<div class="card"><div class="empty" style="padding:10px"><div>💰</div><b>الوردية مقفولة</b></div><label class="lbl">الرصيد الافتتاحي (فكة)</label><input id="float" type="number" value="500"><button class="btn pri blk" style="margin-top:10px" data-a="openshift">فتح وردية جديدة</button></div>`}</main>`;
 }
 function aSettings(){
-  return aTop("الإعدادات")+`<main class="main">${dbCard()}${catCard()}${resetsCard()}${delCard()}${backupCard()}${festCard()}${payCard()}<div class="card col" style="margin-top:12px"><b>بيانات المتجر</b><div><label class="lbl">اسم المتجر</label><input value="B&M سوبر ماركت"></div><div><label class="lbl">التليفون</label><input value="0223456789" class="ltr"></div></div>
+  return aTop("الإعدادات")+`<main class="main">${dbCard()}${catCard()}${resetsCard()}${delCard()}${backupCard()}${pickCard()}${festCard()}${payCard()}<div class="card col" style="margin-top:12px"><b>بيانات المتجر</b><div><label class="lbl">اسم المتجر</label><input value="B&M سوبر ماركت"></div><div><label class="lbl">التليفون</label><input value="0223456789" class="ltr"></div></div>
   <div class="card col" style="margin-top:12px"><b>🖨️ طابعة الفواتير</b><div class="seg"><button class="${S.printer==="58"?"on":""}" data-a="printer" data-v="58">58 مم</button><button class="${S.printer==="80"?"on":""}" data-a="printer" data-v="80">80 مم</button></div><button class="btn" data-a="print">طباعة صفحة تجربة</button></div>
   ${themeCard()}
   <div class="card col" style="margin-top:12px"><b>بيانات العرض</b><p class="sm muted" style="margin:0">رجّع كل البيانات التجريبية زي ما كانت أول مرة.</p><button class="btn red" data-a="reset">إعادة ضبط بيانات العرض</button></div></main>`;
@@ -3343,6 +3357,12 @@ const A={
   onext:v=>{if(!can("orders"))return toast("🔒 مش مسموح لصلاحيتك");orderNext(v)},
   ocancel:v=>{if(!can("orders"))return toast("🔒 مش مسموح لصلاحيتك");const o=S.orders.find(x=>x.id===v);o.st=-1;if(PROD){o.dirty=true;pushOrdersNow()}render();toast("تم رفض الطلب")},
   invf:v=>{invF=v;render()},
+  invshow:async(v,b)=>{if(!can("inv"))return toast("🔒 مش مسموح لصلاحيتك");const on=v==="1",ids=invRows().filter(p=>!!p.sh!==on).map(p=>p.id);if(!ids.length)return;
+    b.disabled=true;b.textContent="⏳";
+    try{for(let i=0;i<ids.length;i+=500)await api("POST","/catalog/show",{ids:ids.slice(i,i+500),sh:on});
+      ids.forEach(id=>{const p=prod(id);if(p)p.sh=on});save();render();toast(on?`✓ ${ids.length} منتج بقوا ظاهرين للعملاء`:`✓ ${ids.length} منتج اتخفوا من المتجر`)}
+    catch(e){toast(isNet(e)?"⚠️ محتاج نت":aErr(e));render()}},
+  picktog:async v=>{const k=v==="app"?"pickApp":"pickWeb",val=(S.shopSet||{})[k]==="1"?"0":"1";try{await api("PUT","/settings",{[k]:val});S.shopSet=Object.assign({},S.shopSet,{[k]:val});save();render();toast(val==="1"?"✓ العملاء هيشوفوا المنتجات اللي انت مظهرها بس":"✓ العملاء هيشوفوا كل المنتجات")}catch(e){toast(aErr(e))}},
   editp:v=>editProd(+v),
   invscan:()=>invScan(),
   poscam:async()=>{const c=await scanBarcode();if(c)scan(c)},
@@ -3386,6 +3406,7 @@ document.addEventListener("click",e=>{
 document.addEventListener("input",e=>{
   if(e.target.id==="q")searchResults(e.target.value);
   if(e.target.id==="iq"){invQ=e.target.value;$("#il").innerHTML=invList()}
+  if(e.target.id==="ic"){invC=e.target.value;$("#il").innerHTML=invList()}
   if(e.target.id==="scan"){posQ=e.target.value;$("#tiles").innerHTML=posTiles()}
 });
 document.addEventListener("keydown",e=>{

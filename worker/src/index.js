@@ -612,7 +612,11 @@ on("PATCH", "/orders/:id", async (c) => {
 }, true);
 
 /* ---------- catalog ---------- */
-const catJson = (p) => JSON.stringify({ bc: str(p.bc, 40), n: str(p.n, 120), c: str(p.c, 30), p: num(p.p), offer: p.offer ? num(p.offer) : null, e: str(p.e, 8), kg: !!p.kg, min: num(p.min), iv: num(p.iv), h: Array.isArray(p.h) ? p.h.slice(-6) : [] });
+const catJson = (p) => JSON.stringify({ bc: str(p.bc, 40), n: str(p.n, 120), c: str(p.c, 30), p: num(p.p), offer: p.offer ? num(p.offer) : null, e: str(p.e, 8), kg: !!p.kg, min: num(p.min), iv: num(p.iv), h: Array.isArray(p.h) ? p.h.slice(-6) : [], ...(p.sh == null ? {} : { sh: !!p.sh }) });
+/* "sh" = shown to customers when the owner picks products (settings pickWeb / pickApp). Older app versions do not send it:
+   then the product keeps the value it has on the server. */
+const KEEP_SH = `d = CASE WHEN json_extract(excluded.d, '$.sh') IS NULL AND json_extract(products.d, '$.sh') IS NOT NULL
+  THEN json_set(excluded.d, '$.sh', json(CASE WHEN json_extract(products.d, '$.sh') THEN 'true' ELSE 'false' END)) ELSE excluded.d END`;
 
 /* owner uploads the built-in catalog (in parts of up to 300 products) */
 on("POST", "/catalog/bulk", async (c) => {
@@ -625,7 +629,7 @@ on("POST", "/catalog/bulk", async (c) => {
     c.env.DB.prepare(BUMP),
     c.env.DB.prepare(`INSERT INTO products (id, d, cost, st, v, sv)
       SELECT json_extract(value, '$.id'), json_extract(value, '$.d'), json_extract(value, '$.cost'), json_extract(value, '$.st'), ${SEQ}, ${SEQ} FROM json_each(?)
-      WHERE true ON CONFLICT(id) DO UPDATE SET d = excluded.d, cost = excluded.cost, st = excluded.st, v = excluded.v, sv = excluded.sv`).bind(JSON.stringify(items)),
+      WHERE true ON CONFLICT(id) DO UPDATE SET ${KEEP_SH}, cost = excluded.cost, st = excluded.st, v = excluded.v, sv = excluded.sv`).bind(JSON.stringify(items)),
   ]);
   return json({ ok: true, n: items.length });
 }, true);
@@ -639,10 +643,24 @@ on("PUT", "/catalog/:id", async (c) => {
   await c.env.DB.batch([
     c.env.DB.prepare(BUMP),
     c.env.DB.prepare(`INSERT INTO products (id, d, cost, st, v, sv) VALUES (?1, ?2, ?3, ?4, ${SEQ}, ${SEQ})
-      ON CONFLICT(id) DO UPDATE SET d = excluded.d, cost = excluded.cost, v = excluded.v ${hasSt ? ", st = excluded.st, sv = excluded.sv" : ""}`)
+      ON CONFLICT(id) DO UPDATE SET ${KEEP_SH}, cost = excluded.cost, v = excluded.v ${hasSt ? ", st = excluded.st, sv = excluded.sv" : ""}`)
       .bind(id, catJson(p), num(p.cost), num(p.st)),
   ]);
   return json({ ok: true });
+}, true);
+
+/* show / hide many products in the customers' store at once (nothing is deleted) */
+on("POST", "/catalog/show", async (c) => {
+  need(c.user, CAT_EDIT);
+  const b = await body(c.req);
+  const ids = [...new Set((Array.isArray(b.ids) ? b.ids : []).map((x) => parseInt(x, 10)).filter((x) => x > 0))].slice(0, 500);
+  if (!ids.length) return json({ ok: true, n: 0 });
+  const r = await c.env.DB.batch([
+    c.env.DB.prepare(BUMP),
+    c.env.DB.prepare(`UPDATE products SET d = json_set(d, '$.sh', json(?1)), v = ${SEQ} WHERE id IN (SELECT value FROM json_each(?2))`)
+      .bind(b.sh ? "true" : "false", JSON.stringify(ids)),
+  ]);
+  return json({ ok: true, n: r[1].meta.changes });
 }, true);
 
 /* ---------- product photos ---------- */
@@ -731,7 +749,7 @@ on("POST", "/sales/:id/return", async (c) => {
 }, true);
 
 /* ---------- store settings (InstaPay address, …) ---------- */
-const SETTING_KEYS = ["instapay", "instapayName", "walletPhone", "deliveryFee", "freeOver", "minOrder", "fest"];
+const SETTING_KEYS = ["instapay", "instapayName", "walletPhone", "deliveryFee", "freeOver", "minOrder", "fest", "pickWeb", "pickApp"];
 on("PUT", "/settings", async (c) => {
   need(c.user, ["owner", "manager"]);
   const b = await body(c.req), q = [];

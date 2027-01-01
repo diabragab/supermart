@@ -232,5 +232,23 @@ r = await call("DELETE", "/users/" + cashUid, null, owner);
 r = await call("GET", "/me", null, cash);
 ok(r._s === 401, "removed cashier is signed out");
 
+console.log("store visibility (sh)");
+r = await call("POST", "/catalog/show", { ids: [900001, 900002], sh: true }, cash);
+ok(r._s === 403 || r._s === 401, "cashier can't show products");
+r = await call("POST", "/catalog/show", { ids: [900001, 900002], sh: true }, owner);
+ok(r.n === 2, "owner shows 2 products");
+r = await call("GET", "/sync?c=0", null, owner);
+let P = Object.fromEntries(r.catalog.map((p) => [p.id, p]));
+ok(P[900001].sh === true && P[900002].sh === true && !P[900003]?.sh, "sh saved, others hidden");
+r = await call("PUT", "/catalog/900001", { n: "P1y", c: "food", p: 98, cost: 50, e: "🍞" }, owner);
+r = await call("GET", "/sync?c=0", null, owner); P = Object.fromEntries(r.catalog.map((p) => [p.id, p]));
+ok(P[900001].sh === true && P[900001].n === "P1y", "edit from an old app (no sh) keeps sh");
+r = await call("PUT", "/catalog/900001", { n: "P1y", c: "food", p: 98, cost: 50, e: "🍞", sh: false }, owner);
+r = await call("GET", "/sync?c=0", null, owner); P = Object.fromEntries(r.catalog.map((p) => [p.id, p]));
+ok(P[900001].sh === false, "edit with sh:false hides");
+r = await call("PUT", "/settings", { pickWeb: "1" }, owner);
+r = await call("GET", "/sync?c=0");
+ok(r.settings.pickWeb === "1", "pickWeb setting saved");
+
 console.log(`\n${pass} passed, ${failN} failed`);
 process.exit(failN ? 1 : 0);
